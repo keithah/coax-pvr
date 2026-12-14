@@ -1,0 +1,17 @@
+# Build output (Kodi cmake/addons flow builds under <app_id>/build)
+build/
+
+# Reference-addon fetches used as scaffold evidence (docs/CI-RECIPES.md
+# records what was taken from them). Not part of this repo.
+.ref-ci/
+
+# Extracted Kodi dev-kit header trees used for the B3 syntax-only
+# compile evidence (docs/B3-HEADERS.md records refs + versions).
+# Not part of this repo; re-extract from xbmc Omega/Piers as needed.
+.ref-headers/
+
+# Test binaries / object files (also produced under build/)
+*.o
+/test_core
+
+.DS_Store

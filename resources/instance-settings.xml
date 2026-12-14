@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  Per-instance settings (iptvsimple pattern, Plan B B0/B5):
+  one addon instance per coax lineup; the user adds an instance and
+  sets server_url + lineup_id on it.
+
+  Filename verdict (resolved 2026-12-14 from xbmc source, both
+  majors — NOT a guess, and the two names are NOT aliases):
+
+    Kodi treats the names as two different settings scopes, keyed
+    by instance id in CAddon::InitSettings (xbmc/addons/Addon.cpp):
+    id == ADDON_SETTINGS_ID reads resources/settings.xml (user file
+    profile/settings.xml); every other (per-instance) id reads
+    resources/instance-settings.xml (user file
+    profile/instance-settings-<id>.xml). The same split gates the
+    supportsInstanceSettings flag in
+    CAddonInfoBuilder::ParseXML
+    (xbmc/addons/addoninfo/AddonInfoBuilder.cpp), which is set only
+    when resources/instance-settings.xml exists.
+
+    Citations (origin/Omega f8815ee40f49 /
+    origin/Piers 29ef095f537a in xbmc/xbmc):
+      Omega : Addon.cpp:605-606 (settings.xml, global id) vs
+              Addon.cpp:611-613 (instance-settings.xml, else
+              branch); AddonInfoBuilder.cpp:614-617
+              (settings.xml -> m_supportsAddonSettings,
+               instance-settings.xml -> m_supportsInstanceSettings)
+      Piers : Addon.cpp:602-603 vs Addon.cpp:608-610;
+              AddonInfoBuilder.cpp:639-642 (same split)
+    Identical convention on both majors: Piers does not differ.
+
+    pvr.coax settings are per-instance (one instance per lineup),
+    so this file is resources/instance-settings.xml — the
+    pvr.iptvsimple pattern (its Omega/Q copies are kept in
+    .ref-ci/pvr.iptvsimple-{Omega,Q}-instance-settings.xml).
+    pvr.hdhomerun's resources/settings.xml is the global-scope
+    file for a single-instance addon and is NOT shipped here.
+    The setting ids below are the pinned part.
+
+  No configuration-gating attribute anywhere for this addon (that
+  lives in addon.xml.in, not here, and is absent there on purpose).
+-->
+<settings version="1">
+  <section id="addon" help="-1">
+    <category id="general" label="30010" help="30600">
+      <group id="1" label="30010">
+
+        <!-- Base URL of the coax server, e.g. http://coax:7780 (no trailing path) -->
+        <setting id="server_url" type="string" label="30011" help="30601">
+          <level>0</level>
+          <default>http://127.0.0.1:7780</default>
+          <constraints>
+            <allowempty>true</allowempty>
+          </constraints>
+          <control type="edit" format="string" />
+        </setting>
+
+        <!-- coax lineup id for this instance, e.g. main -->
+        <setting id="lineup_id" type="string" label="30012" help="30602">
+          <level>0</level>
+          <default>main</default>
+          <constraints>
+            <allowempty>true</allowempty>
+          </constraints>
+          <control type="edit" format="string" />
+        </setting>
+
+        <!--
+          RESERVED, UNUSED IN v1 (Plan B B0 / Plan A auth):
+          Plan A /pvr/v1 auth is LAN/session parity with /stream;
+          this token is sent nowhere in v1. Kept in the schema so a
+          future auth change needs no instance migration.
+        -->
+        <setting id="api_token" type="string" label="30013" help="30603">
+          <level>0</level>
+          <default></default>
+          <constraints>
+            <allowempty>true</allowempty>
+          </constraints>
+          <control type="edit" format="string" hidden="true" />
+        </setting>
+
+      </group>
+    </category>
+  </section>
+</settings>

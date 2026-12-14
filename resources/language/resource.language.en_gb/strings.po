@@ -1,0 +1,43 @@
+# Kodi PVR addon strings for pvr.coax (scaffold — en_GB only).
+# Msgids 30010-30013 / 30600-30603 match resources/instance-settings.xml.
+# Other languages slot in via Weblate/the Kodi translation sync later;
+# do not hand-add locales here.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: pvr.coax\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en_GB\n"
+
+msgctxt "#30010"
+msgid "General"
+msgstr "General"
+
+msgctxt "#30011"
+msgid "Coax server URL"
+msgstr "Coax server URL"
+
+msgctxt "#30012"
+msgid "Lineup ID"
+msgstr "Lineup ID"
+
+msgctxt "#30013"
+msgid "API token (reserved, unused in v1)"
+msgstr "API token (reserved, unused in v1)"
+
+msgctxt "#30600"
+msgid "Settings for this coax connection."
+msgstr "Settings for this coax connection."
+
+msgctxt "#30601"
+msgid "Base URL of the coax server, e.g. http://coax:7780"
+msgstr "Base URL of the coax server, e.g. http://coax:7780"
+
+msgctxt "#30602"
+msgid "coax lineup ID shown by this instance, e.g. main"
+msgstr "coax lineup ID shown by this instance, e.g. main"
+
+msgctxt "#30603"
+msgid "Reserved for a future coax auth mode. Unused in v1; sent nowhere."
+msgstr "Reserved for a future coax auth mode. Unused in v1; sent nowhere."

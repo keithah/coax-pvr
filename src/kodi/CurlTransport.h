@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Production ITransport behind the adapter boundary (Plan B B3).
+//
+// Uses system/Kodi-depends libcurl (<curl/curl.h>). The Kodi dev-kit
+// exposes NO curl headers to addons (verified 2026-12-14 against the
+// xbmc Omega/Piers kodi-dev-kit trees: kodi/tools/ has StringUtils,
+// Timer, Thread, EndTime, DllHelper only — no curl). CMake links it
+// with find_package(CURL REQUIRED); CI must prove that resolves in
+// the cmake/addons flow (see docs/B3-HEADERS.md; fallback if it does
+// not: pvr.iptvsimple's Kodi-VFS transport, kodi::vfs::CFile).
+
+#pragma once
+
+#include "core/CoaxClient.h"
+
+#include <map>
+#include <mutex>
+#include <string>
+
+namespace coax::kodi
+{
+
+class CurlTransport : public core::ITransport
+{
+public:
+  CurlTransport() = default;
+  ~CurlTransport() override = default;
+  CurlTransport(const CurlTransport&) = delete;
+  CurlTransport& operator=(const CurlTransport&) = delete;
+
+  // GET url with headers -> {HTTP status, body}. Transport failures
+  // (DNS, connect, TLS, timeout, oversized body) return status 0
+  // with an empty body and a kodi::Log warning; the core client turns
+  // that into an "http_status:0" diagnostic. Never throws out.
+  core::HttpResponse get(const std::string& url,
+                         const std::map<std::string, std::string>& headers) override;
+
+private:
+  // Serializes easy-handle use. The adapter already holds its own
+  // mutex around every client call, so this is defence in depth for
+  // any future caller that skips the adapter lock.
+  std::mutex m_mutex;
+};
+
+} // namespace coax::kodi
