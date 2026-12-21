@@ -144,12 +144,13 @@ jobs:
         COAX_KODI_TARGET: ${{ matrix.coax_kodi_target }}
       run: |
         make -C ${app_id}/build -j$(getconf _NPROCESSORS_ONLN)
+    - name: Package addon zip
+      run: make -C ${app_id}/build package-addons
     - name: Locate addon zip
-      run: find ${app_id}/build -name '*.zip' -ls
+      run: find ${app_id}/build/build/zips -name '*.zip' -ls
     - name: Upload addon zip
       uses: actions/upload-artifact@v4
       with:
         name: pvr.coax-${{ matrix.kodi_ref }}-${{ matrix.CC }}
-        path: |
-          **/*.zip
+        path: pvr.coax/build/build/zips/*/*.zip
         if-no-files-found: error
