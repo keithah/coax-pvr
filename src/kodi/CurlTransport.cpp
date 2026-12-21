@@ -198,10 +198,10 @@ core::HttpResponse CurlTransport::get(const std::string& url,
     curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headerList.get());
     curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "pvr.coax/1.0");
     curl_easy_setopt(curl.get(), CURLOPT_ACCEPT_ENCODING, "");
-    // coax URLs are LAN-local; following redirects is harmless and
-    // matches what a browser/VLC would do with the same URL.
-    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl.get(), CURLOPT_MAXREDIRS, 5L);
+    // Never follow redirects on API GETs: the session cookie must not be
+    // sent to another host or path a redirect points at. Coax's API
+    // answers directly; a 3xx surfaces as an HTTP-status diagnostic.
+    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 5L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 15L);
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);

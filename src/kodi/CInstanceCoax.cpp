@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <ctime>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace coax::kodi
@@ -56,6 +57,8 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
       m_serverUrl = settingValue.GetString();
       m_discoveredUrl.clear();
       m_loginBase.clear();
+      m_loginRetry = 0;
+      m_discoveryRetry = 0;
       m_transport.clearSession();
       m_cacheValid = false;
       return ADDON_STATUS_OK;
@@ -72,6 +75,7 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     {
       m_username = settingValue.GetString();
       m_loginBase.clear();
+      m_loginRetry = 0;
       m_transport.clearSession();
       m_cacheValid = false;
       return ADDON_STATUS_OK;
@@ -80,6 +84,7 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     {
       m_password = settingValue.GetString();
       m_loginBase.clear();
+      m_loginRetry = 0;
       m_transport.clearSession();
       m_cacheValid = false;
       return ADDON_STATUS_OK;
@@ -166,6 +171,22 @@ void CInstanceCoax::logDiagnostics(const core::ParseDiagnostics& diag, const cha
     ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: %s: %s", what, note.c_str());
 }
 
+bool CInstanceCoax::loginLocked(const std::string& base, bool force)
+{
+  const std::time_t now = std::time(nullptr);
+  if (!force && m_loginRetry != 0 && now < m_loginRetry)
+    return false;
+  if (m_transport.login(base, m_username, m_password))
+  {
+    m_loginBase = base;
+    m_loginRetry = 0;
+    return true;
+  }
+  m_loginBase.clear();
+  m_loginRetry = now + 30;   // one attempt per 30 s while sign-in fails
+  return false;
+}
+
 bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& lineup)
 {
   base = m_serverUrl;
@@ -195,12 +216,7 @@ bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& line
     }
   }
   if ((!m_username.empty() || !m_password.empty()) && m_loginBase != base)
-  {
-    if (m_transport.login(base, m_username, m_password))
-      m_loginBase = base;
-    else
-      m_loginBase.clear();
-  }
+    loginLocked(base, false);
   else if (m_username.empty() && m_password.empty() && !m_loginBase.empty())
   {
     m_transport.clearSession();
@@ -272,9 +288,23 @@ bool CInstanceCoax::fetchChannelsLocked()
   }
   // A fresh CoaxClient per fetch: its base URL is fixed at
   // construction in core, while server_url is a mutable setting.
-  core::CoaxClient client(base, m_transport);
-  std::vector<core::ChannelDesc> channels = client.channels(lineup);
-  const core::ParseDiagnostics diag = client.diagnostics(); // snapshot, immediately
+  core::ParseDiagnostics diag;
+  std::vector<core::ChannelDesc> channels;
+  const auto fetch = [&]() {
+    core::CoaxClient client(base, m_transport);
+    channels = client.channels(lineup);
+    diag = client.diagnostics();
+  };
+  fetch();
+  if (hasHttpStatusNote(diag, "401") && (!m_username.empty() || !m_password.empty()))
+  {
+    // The kept session expired: sign in again once and retry the fetch.
+    m_transport.clearSession();
+    m_loginBase.clear();
+    m_loginRetry = 0;
+    if (loginLocked(base, true))
+      fetch();
+  }
   logDiagnostics(diag, "channels");
 
   const bool saw404 = hasHttpStatusNote(diag, "404");
@@ -523,11 +553,23 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
     std::string base, lineup;
     if (!resolveConnectionLocked(base, lineup))
       return PVR_ERROR_NO_ERROR;
-    core::CoaxClient client(base, m_transport);
-    const std::vector<core::EpgDesc> entries = client.epg(
-        lineup, static_cast<std::uint32_t>(channelUid),
-        static_cast<std::int64_t>(start), static_cast<std::int64_t>(end));
-    const core::ParseDiagnostics diag = client.diagnostics(); // snapshot, immediately
+    const auto fetch = [&]() {
+      core::CoaxClient client(base, m_transport);
+      std::vector<core::EpgDesc> got = client.epg(
+          lineup, static_cast<std::uint32_t>(channelUid),
+          static_cast<std::int64_t>(start), static_cast<std::int64_t>(end));
+      return std::make_pair(std::move(got), client.diagnostics());
+    };
+    auto [entries, diag] = fetch();
+    if (hasHttpStatusNote(diag, "401") && (!m_username.empty() || !m_password.empty()))
+    {
+      // The kept session expired: sign in again once and retry the EPG fetch.
+      m_transport.clearSession();
+      m_loginBase.clear();
+      m_loginRetry = 0;
+      if (loginLocked(base, true))
+        std::tie(entries, diag) = fetch();
+    }
     logDiagnostics(diag, "epg");
 
     unsigned int skippedZeroUid = 0;

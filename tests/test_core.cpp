@@ -948,7 +948,7 @@ void test_mdns()
 
   std::string ans;
   u16(ans, 0); u16(ans, 0x8400); u16(ans, 0); u16(ans, 1); u16(ans, 0); u16(ans, 0);
-  name(ans, "coax.local");
+  name(ans, "Coax test._coax._tcp.local");
   u16(ans, 16); u16(ans, 0x8001);
   u16(ans, 0); u16(ans, 120);
   std::string rdata;
@@ -963,6 +963,33 @@ void test_mdns()
     CHECK_STR(urls.front(), "http://192.168.1.5:7780");
   CHECK(mdns_urls("short").empty());
   CHECK(mdns_urls(q).empty()); // a query, not a response
+
+  // Another service's TXT url= is ignored, and a non-http value is rejected.
+  std::string other;
+  u16(other, 0); u16(other, 0x8400); u16(other, 0); u16(other, 2); u16(other, 0); u16(other, 0);
+  for (const auto& [owner, value] : std::vector<std::pair<const char*, const char*>>{
+           {"evil.local", "url=http://192.168.1.99:7780"},
+           {"Coax test._coax._tcp.local", "url=ftp://192.168.1.5:7780"}})
+  {
+    name(other, owner);
+    u16(other, 16); u16(other, 0x8001);
+    u16(other, 0); u16(other, 120);
+    std::string item;
+    txt(item, value);
+    u16(other, static_cast<unsigned>(item.size()));
+    other += item;
+  }
+  CHECK(mdns_urls(other).empty());
+
+  // A compression pointer that loops is malformed and must not hang.
+  std::string loop;
+  u16(loop, 0); u16(loop, 0x8400); u16(loop, 0); u16(loop, 1); u16(loop, 0); u16(loop, 0);
+  loop.push_back(static_cast<char>(0xC0));
+  loop.push_back(static_cast<char>(0x0C));
+  u16(loop, 16); u16(loop, 0x8001);
+  u16(loop, 0); u16(loop, 120);
+  u16(loop, 0);
+  CHECK(mdns_urls(loop).empty());
 }
 
 struct FakeTransport : ITransport

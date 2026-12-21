@@ -91,6 +91,7 @@ set(PVRCOAX_HEADERS src/kodi/CInstanceCoax.h
                     src/kodi/CurlTransport.h
                     src/kodi/LocalDiscovery.h
                     src/core/CoaxClient.h
+                    src/core/Mdns.h
                     src/core/Types.h
                     src/core/Parse.h
                     src/core/Translate.h)

@@ -38,8 +38,9 @@ The add-on looks for a coax server on the local network with mDNS (DNS-SD), serv
 turned on. This is the same kind of discovery Kodi uses for other local services, and other apps can browse
 `_coax._tcp.local` too.
 
-The add-on tries discovery when the channel list is loaded. If no coax answers, it waits 30 seconds before trying
-again. It does not block Kodi while it waits.
+The add-on tries discovery when the channel list is loaded, and waits up to 1.5 seconds for an answer. If no coax
+answers, it waits 30 seconds before trying again. This can pause the channel list load for up to 1.5 seconds; set
+the URL by hand if you want to skip that wait.
 
 If discovery is blocked on your network (for example by VLANs, firewall rules, or a VPN container), set the URL
 by hand.

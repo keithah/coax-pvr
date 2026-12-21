@@ -47,6 +47,7 @@
 #include "core/Types.h"
 
 #include <cstdint>
+#include <ctime>
 #include <map>
 #include <mutex>
 #include <string>
@@ -128,6 +129,7 @@ private:
   bool ensureChannelsLocked();
   // Auto-discovery / remote sign-in helpers (m_mutex held).
   bool resolveConnectionLocked(std::string& base, std::string& lineup);
+  bool loginLocked(const std::string& base, bool force);
   void rewriteStreamLocked(core::StreamDesc& stream, const std::string& base);
   void logDiagnostics(const core::ParseDiagnostics& diag, const char* what);
   static bool hasHttpStatusNote(const core::ParseDiagnostics& diag, const char* status);
@@ -144,6 +146,7 @@ private:
   std::string m_autoLineupBase;
   std::string m_loginBase;
   std::time_t m_discoveryRetry{0};
+  std::time_t m_loginRetry{0};
 
   CurlTransport m_transport;
 
