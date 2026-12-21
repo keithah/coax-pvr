@@ -138,8 +138,10 @@ it forbids a second lineup instance.
 - B3 follows the task prescription instead: `<curl/curl.h>` +
   `find_package(CURL REQUIRED)` + `DEPLIBS ${CURL_LIBRARIES}`
   (same idiom as reference addons' pugixml/ZLIB deps).
-  **TODO(B3/CI): first thing the Linux CI skeleton must prove.**
-  Fallback if it does not resolve in the cmake/addons flow:
+  **Resolved in Linux CI (2026-12-20):** after installing
+  `libcurl4-openssl-dev`, `find_package(CURL REQUIRED)` resolves in
+  the cmake/addons flow for Omega/Piers x GCC/Clang and the addon
+  links. Fallback remains available if a future runner differs:
   switch `CurlTransport` to `kodi::vfs::CFile` behind the same
   `ITransport` interface (status-code access is the awkward part;
   core only needs status + body).
@@ -202,9 +204,10 @@ majors. One real bug was caught by this process before it
 compiled: unqualified `kodi::` inside `coax::kodi` — fixed by
 qualifying every dev-kit name `::kodi::...`.
 
-**Still unverified (not claimed):** a full `build_addon` link,
+**Verified later (2026-12-20):** a full `build_addon` link,
 `find_package(CURL)` resolution in the cmake/addons Linux flow,
-any load inside a running Kodi, and any non-Linux platform.
-Proof path is `.github/workflows/build.yml` (Linux-only skeleton,
-core tests now run as its first step) and Plan B Task B5's
-integration checklist. Live Kodi load = B5.
+`make package-addons` producing the Omega zip, and a load in
+Kodi 21.3-Omega (Flatpak, Linux x86_64) against production coax.
+See `docs/integration-checklist.md` for the load record.
+**Still unverified:** any non-Linux platform, release asset
+upload, signing, and clean-machine unsigned-load behaviour.

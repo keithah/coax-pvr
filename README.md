@@ -5,17 +5,17 @@ groups from a coax server's `/pvr/v1` JSON API, one addon instance
 per coax lineup. Kodi plays the streams — the addon returns a URL
 plus stream properties (see "Accounting tradeoff" below).
 
-**Status: B1–B4 landed, B3 adapter syntax-verified, not yet
-load-tested.** `src/core/` is the Kodi-independent client/parser/
+**Status: B1–B4 landed; Linux CI build and Kodi load verified
+(2026-12-20).** `src/core/` is the Kodi-independent client/parser/
 translator (293 core checks, green); `src/kodi/` holds the thin
 `CInstancePVRClient` adapter (`CInstanceCoax`, `CurlTransport`,
-`ADDONCREATOR` entry), which compiles syntax-only against real
-extracted Omega (PVR 8.3.0) and Piers (PVR 9.2.0) dev-kit headers
-— see `docs/B3-HEADERS.md` for the header-verified constants
-table. Nothing here has been linked by `build_addon` or loaded
-into a running Kodi yet; that proof is the Linux CI skeleton
-(`.github/workflows/build.yml`) and Plan B Task B5 in the coax
-repo (`docs/superpowers/plans/2026-12-14-kodi-pvr-addon-plan.md`).
+`ADDONCREATOR` entry). CI compiles, links and packages the addon
+for Omega (PVR 8.3.0) and Piers (PVR 9.2.0) with GCC and Clang.
+The Omega zip loaded in Kodi 21.3-Omega (Flatpak, Linux x86_64)
+against the production coax: 24 channel groups, 166 channels,
+EPG programs, and a TS tune opened through coax's `/stream` URL.
+See `docs/integration-checklist.md` for the record and what is
+still untested (clear-HLS, DRM, non-Linux platforms).
 
 Licensed GPL-2.0-or-later (see `LICENSE`) — the Kodi-repo convention,
 deliberately asymmetric with the MIT-licensed coax server.
@@ -70,15 +70,19 @@ verified by observation in the integration checklist
 
 ## Building
 
-Linux compile-test recipe (from `kodi-pvr/pvr.hdhomerun` /
+Linux build recipe (from `kodi-pvr/pvr.hdhomerun` /
 `kodi-pvr/pvr.iptvsimple`, recorded in `docs/CI-RECIPES.md`):
-check out `xbmc/xbmc` (ref `Omega`; `master` on the Piers/Q branch)
-next to this repo, register `pvr.coax` in
-`xbmc/cmake/addons/addons/pvr.coax/pvr.coax.txt`, then configure
-through `xbmc/cmake/addons` with `PACKAGE_ZIP=1` — exactly what
-`.github/workflows/build.yml` does. That workflow is a skeleton
-until B1/B3 land; non-Linux platforms and release zips are still
+check out `xbmc/xbmc` (ref `Omega` or `Piers`) next to this repo,
+register `pvr.coax` in `xbmc/cmake/addons/addons/pvr.coax/pvr.coax.txt`,
+then configure through `xbmc/cmake/addons` with `PACKAGE_ZIP=1`.
+`.github/workflows/build.yml` also installs the libcurl headers,
+runs the core tests, builds, runs `make package-addons`, and
+uploads the resulting zip artifact. This is Linux x86_64 only;
+non-Linux platforms and tag-triggered release assets are still
 unverified (see `docs/CI-RECIPES.md`).
+
+The addon tree lives in `pvr.coax/` (`addon.xml.in`, `icon.png`,
+`resources/`); `build_addon` expects `${PROJECT_SOURCE_DIR}/${target}/`.
 
 Translator behaviour is pinned as a test-case table for both
 Kodi-major targets in `tests/translator-cases.md` (B0-verified
@@ -100,12 +104,11 @@ gh repo create keithah/coax-pvr --public --source=. --remote=origin --push
 #   git branch Piers master   (set addon.xml.in version <kodimajor>.0.0, PVR API 9.2.0)
 ```
 
-Before the first push, still outstanding (not scaffold blockers):
-fetch the pinned nlohmann/json header (`third_party/README.md`),
-add `icon.png`. (The settings filename was resolved 2026-12-14:
-`resources/instance-settings.xml` on both Omega and Piers — the
-two names are different scopes in Kodi, not aliases; citations in
-that file's header.)
+The repo is published and `icon.png` plus the pinned
+nlohmann/json header are present. The settings filename remains
+`pvr.coax/resources/instance-settings.xml` on both Omega and Piers
+— the two names are different scopes in Kodi, not aliases;
+citations are in that file's header.
 
 ## Integration checklist
 

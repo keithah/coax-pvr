@@ -23,3 +23,29 @@ Wire shapes: Plan A §A1 ≡ Plan B §B1 (`src/core/Types.h` header).
 8. Clean-machine load test per OS (macOS: quarantine/`xattr` on the
    unsigned dylib ⚠; Windows: AV false-positive check on the
    self-hosted zip). Still unverified until done.
+
+## Verification record — 2026-12-20 (Linux x86_64)
+
+- CI run `50698188649` (repo `keithah/coax-pvr`): Omega and Piers,
+  GCC and Clang all passed core tests (293 checks), Configure,
+  Build and `make package-addons`. The Omega GCC artifact is
+  `pvr.coax-21.0.0.zip` (`pvr.coax+linux/`).
+- Loaded the Omega zip in Kodi 21.3-Omega (Flatpak, Linux x86_64)
+  against the production coax:
+  - `pvr.coax` v21.0.0 enabled; PVR manager started and reported
+    `available: true`.
+  - 166 channels and 24 TV channel groups (including Kodi's
+    `All channels`) loaded from `/pvr/v1/lineups/main/channels`.
+  - EPG loaded: channel 1 returned 46 broadcasts and channel 36
+    returned 108 through `PVR.GetBroadcasts`; title, plot,
+    start/end and genre parsed.
+  - TS tune on channel 105: Kodi opened
+    `http://192.168.42.10:7780/stream/<uuid>.ts`; ffmpeg saw H.264
+    1920x1080 and AC-3 5.1, the video player became active, and
+    `Player.Stop` closed it. Coax's existing two sessions were
+    unchanged before and after.
+- Not tested in this record: visual/audio playback (headless Kodi
+  had no audio sink), clear-HLS through inputstream.adaptive, DRM
+  (production capabilities `drm: false`), renumber survival,
+  stream-limit slate, and all non-Linux platforms or clean-machine
+  unsigned-load behaviour (item 8).

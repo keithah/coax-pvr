@@ -12,18 +12,15 @@ env:
 # the xbmc/xbmc ref (Omega -> Omega, Q -> master). There is no other
 # per-platform recipe in either repo's workflows to copy.
 #
-# STATUS: skeleton, updated for Task B3 (2026-12-14). B1 core +
-# B3 adapter (src/kodi/addon.cpp ADDONCREATOR entry, CurlTransport)
-# have landed and syntax-compile against extracted Omega+Piers
-# dev-kit headers locally (docs/B3-HEADERS.md). What this workflow
-# must still prove on a clean Linux runner, in expected-failure
-# order: (1) find_package(CURL REQUIRED) resolving in the
-# cmake/addons flow (CurlTransport's only non-Kodi dep; fallback is
-# iptvsimple's Kodi-VFS transport), (2) a full link of the addon,
-# (3) PACKAGE_ZIP=1 producing pvr.coax-*.zip. The first CI run is
-# the proof for all three — nothing here is claimed verified yet.
-# It proves nothing about macOS/Windows/Android builds, release
-# zips, signing, or unsigned-load behaviour (all still unverified).
+# STATUS: Linux build verified 2026-12-20 (run 50698188649): all
+# four matrix jobs (Omega/Piers x GCC/Clang) pass core tests,
+# Configure, Build and `make package-addons`, and upload
+# `pvr.coax/build/build/zips/<platform>/pvr.coax-<version>.zip`.
+# The Linux runner needs libcurl development headers because
+# CurlTransport includes <curl/curl.h> and CMake requires CURL;
+# they are installed below. This still proves nothing about
+# macOS/Windows/Android builds, tag-triggered release assets,
+# signing, or unsigned-load behaviour (all still unverified).
 #
 # Kodi-major matrix (added 2026-12-14): Omega (xbmc ref Omega) and
 # Piers (xbmc ref Piers — the branch B3 extracted its dev-kit
@@ -33,26 +30,20 @@ env:
 # this scaffold targets the named Piers branch and its PVR 9.2.0
 # headers.
 #
-# COAX_KODI_TARGET propagation (implementer choice, documented):
-# the cmake/addons recipe does NOT forward an arbitrary -D from
-# the outer configure to the addon. xbmc's cmake/addons/
-# CMakeLists.txt builds the addon through ExternalProject with a
-# fixed BUILD_ARGS list (Omega: BUILD_ARGS at :85, CMAKE_ARGS
-# ${BUILD_ARGS} at :438; Piers: :85 and :440), so
-# -DCOAX_KODI_TARGET=Piers on the outer cmake line would land in
-# the outer cache and silently do nothing for the addon. Instead
-# the matrix sets the COAX_KODI_TARGET *environment variable* on
-# the Configure and Build steps: the addon sub-configure runs
-# under `make` at build time (ExternalProject), inheriting the
-# step environment, and the addon CMakeLists.txt consumes the env
-# var as its COAX_KODI_TARGET cache-string default (Omega/Piers,
-# numeric 8/9 aliases accepted; an explicit -D on a direct addon
-# configure still wins). The Build-step env is the load-bearing
-# one; Configure carries it too so logs show the target. Env
-# inheritance through ExternalProject/make is the expected risk
-# alongside find_package(CURL) — first run proves or refutes it,
-# and if it fails the fallback is passing the target via
-# CMAKE_CXX_FLAGS (which IS in BUILD_ARGS), not via a stray -D.
+# COAX_KODI_TARGET propagation (verified 2026-12-20): the
+# cmake/addons recipe does NOT forward an arbitrary -D from the
+# outer configure to the addon. xbmc's cmake/addons/CMakeLists.txt
+# builds the addon through ExternalProject with a fixed BUILD_ARGS
+# list, so -DCOAX_KODI_TARGET=Piers on the outer cmake line would
+# land in the outer cache and silently do nothing for the addon.
+# Instead the matrix sets the COAX_KODI_TARGET *environment
+# variable* on the Configure and Build steps: the addon
+# sub-configure runs under `make` at build time (ExternalProject),
+# inheriting the step environment, and the addon CMakeLists.txt
+# consumes the env var as its COAX_KODI_TARGET cache-string
+# default (Omega/Piers, numeric 8/9 aliases accepted; an explicit
+# -D on a direct addon configure still wins). The writer and Piers
+# target define check pass in both CI jobs.
 
 jobs:
   build:

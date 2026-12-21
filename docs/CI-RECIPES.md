@@ -39,10 +39,15 @@ branch of both reference repos is `Q`.)
      machinery (which builds deps) — pvr.iptvsimple's
      pugixml/ZLIB/lzma and pvr.hdhomerun's JsonCpp/hdhomerun are
      `find_package(... REQUIRED)` deps resolved there, not apt jobs.
-2b. **Our adaptation:** pvr.coax's only dep is the vendored
-    third_party/json.hpp (no find_package dep), so the same recipe
-    applies unchanged; `.github/workflows/build.yml` in this scaffold
-    is that recipe with `app_id: pvr.coax`.
+2b. **Our adaptation:** pvr.coax adds `find_package(CURL REQUIRED)`
+    for `CurlTransport` (Kodi's dev-kit exposes no curl headers), so
+    the workflow runs `sudo apt-get install -y libcurl4-openssl-dev`
+    before Configure. The addon tree (`addon.xml.in`, `icon.png`,
+    `resources/`) lives under `pvr.coax/`, which `build_addon`
+    expects. The workflow runs `make package-addons` after the build
+    and uploads `pvr.coax/build/build/zips/*/*.zip` as an artifact.
+    Verified green for Omega/Piers x GCC/Clang on 2026-12-20
+    (run 50698188649). Non-Linux builds remain unverified.
 3. **`release.yml` is NOT a packaging workflow.** It is
    `workflow_dispatch` only; it installs `libxml2-utils xmlstarlet`,
    reads `version` and the news/changelog from `addon.xml.in`, and
