@@ -35,11 +35,23 @@ public:
   core::HttpResponse get(const std::string& url,
                          const std::map<std::string, std::string>& headers) override;
 
+  // Sign in to a remote coax (Cloudflare Tunnel): POST /api/auth/login
+  // with name and password, keep the coax_session cookie for later
+  // GETs. Returns true on success; never logs the password.
+  bool login(const std::string& baseUrl, const std::string& username,
+             const std::string& password);
+
+  // The cookie pair to add to stream requests ("coax_session=..."),
+  // or "" when not signed in.
+  std::string cookie() const;
+  void clearSession();
+
 private:
   // Serializes easy-handle use. The adapter already holds its own
   // mutex around every client call, so this is defence in depth for
   // any future caller that skips the adapter lock.
-  std::mutex m_mutex;
+  mutable std::mutex m_mutex;
+  std::string m_cookie;
 };
 
 } // namespace coax::kodi

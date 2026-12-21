@@ -36,6 +36,7 @@
 //    season/episode ("S03E07", "3.7", "7") tolerated.
 
 #include "CoaxClient.h"
+#include "Mdns.h"
 #include "Parse.h"
 #include "Translate.h"
 
@@ -915,6 +916,55 @@ void test_parse_epg_caps_lineups()
     CHECK_STR(u[0].stream.drm->type, "fairplay");
 }
 
+void test_mdns()
+{
+  const std::string q = mdns_query("_coax._tcp.local");
+  CHECK(q.size() == 12 + 6 + 5 + 6 + 1 + 4); // header + labels + terminator + qtype/qclass
+  CHECK(q[5] == 1 && q[7] == 0);
+  CHECK(q.find(std::string("\x05_coax\x04_tcp\x05local\0", 18)) != std::string::npos);
+
+  // Build a response with one TXT record: url=http://192.168.1.5:7780 and path=/pvr/v1.
+  auto u16 = [](std::string& out, unsigned v) {
+    out.push_back(static_cast<char>((v >> 8) & 0xFF));
+    out.push_back(static_cast<char>(v & 0xFF));
+  };
+  auto name = [](std::string& out, const char* n) {
+    std::string text(n);
+    std::size_t pos = 0;
+    while (pos < text.size())
+    {
+      const std::size_t dot = text.find('.', pos);
+      const std::size_t end = dot == std::string::npos ? text.size() : dot;
+      out.push_back(static_cast<char>(end - pos));
+      out.append(text, pos, end - pos);
+      pos = end + 1;
+    }
+    out.push_back('\0');
+  };
+  auto txt = [](std::string& out, const std::string& item) {
+    out.push_back(static_cast<char>(item.size()));
+    out.append(item);
+  };
+
+  std::string ans;
+  u16(ans, 0); u16(ans, 0x8400); u16(ans, 0); u16(ans, 1); u16(ans, 0); u16(ans, 0);
+  name(ans, "coax.local");
+  u16(ans, 16); u16(ans, 0x8001);
+  u16(ans, 0); u16(ans, 120);
+  std::string rdata;
+  txt(rdata, "url=http://192.168.1.5:7780");
+  txt(rdata, "path=/pvr/v1");
+  u16(ans, static_cast<unsigned>(rdata.size()));
+  ans += rdata;
+
+  const std::vector<std::string> urls = mdns_urls(ans);
+  CHECK(urls.size() == 1);
+  if (urls.size() == 1)
+    CHECK_STR(urls.front(), "http://192.168.1.5:7780");
+  CHECK(mdns_urls("short").empty());
+  CHECK(mdns_urls(q).empty()); // a query, not a response
+}
+
 struct FakeTransport : ITransport
 {
   std::map<std::string, HttpResponse> by_suffix;
@@ -1020,6 +1070,7 @@ int main()
   test_parse_channels();
   test_parse_epg_caps_lineups();
   test_client();
+  test_mdns();
 
   std::cout << "test_core: " << g_checks << " checks, " << g_failures
             << " failures\n";

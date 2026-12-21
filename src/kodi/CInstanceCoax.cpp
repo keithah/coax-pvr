@@ -34,6 +34,8 @@ CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
     // not read: reserved and unused in v1 (sent nowhere).
     m_serverUrl = GetInstanceSettingString("server_url", m_serverUrl);
     m_lineupId = GetInstanceSettingString("lineup_id", m_lineupId);
+    m_username = GetInstanceSettingString("username", m_username);
+    m_password = GetInstanceSettingString("password", m_password);
   }
   catch (...)
   {
@@ -52,14 +54,34 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     if (settingName == "server_url")
     {
       m_serverUrl = settingValue.GetString();
+      m_discoveredUrl.clear();
+      m_loginBase.clear();
+      m_transport.clearSession();
       m_cacheValid = false;
       return ADDON_STATUS_OK;
     }
     if (settingName == "lineup_id")
     {
       m_lineupId = settingValue.GetString();
+      m_autoLineup.clear();
       m_cacheValid = false;
       m_lineup404Logged = false;
+      return ADDON_STATUS_OK;
+    }
+    if (settingName == "username")
+    {
+      m_username = settingValue.GetString();
+      m_loginBase.clear();
+      m_transport.clearSession();
+      m_cacheValid = false;
+      return ADDON_STATUS_OK;
+    }
+    if (settingName == "password")
+    {
+      m_password = settingValue.GetString();
+      m_loginBase.clear();
+      m_transport.clearSession();
+      m_cacheValid = false;
       return ADDON_STATUS_OK;
     }
     if (settingName == "api_token")
@@ -144,15 +166,114 @@ void CInstanceCoax::logDiagnostics(const core::ParseDiagnostics& diag, const cha
     ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: %s: %s", what, note.c_str());
 }
 
+bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& lineup)
+{
+  base = m_serverUrl;
+  while (!base.empty() && base.back() == '/')
+    base.pop_back();
+  if (base.empty())
+  {
+    const std::time_t now = std::time(nullptr);
+    if (!m_discoveredUrl.empty() && m_discoveryRetry == 0)
+      base = m_discoveredUrl;
+    else if (m_discoveryRetry == 0 || now >= m_discoveryRetry)
+    {
+      m_discoveredUrl = discoverCoaxUrl();
+      if (!m_discoveredUrl.empty())
+      {
+        base = m_discoveredUrl;
+        m_discoveryRetry = 0;
+      }
+      else
+        m_discoveryRetry = now + 30;   // do not stall every poll while no coax answers
+    }
+    if (base.empty())
+    {
+      ::kodi::Log(ADDON_LOG_WARNING,
+                  "pvr.coax: no Coax server URL set and no local coax found by mDNS; set Server URL");
+      return false;
+    }
+  }
+  if ((!m_username.empty() || !m_password.empty()) && m_loginBase != base)
+  {
+    if (m_transport.login(base, m_username, m_password))
+      m_loginBase = base;
+    else
+      m_loginBase.clear();
+  }
+  else if (m_username.empty() && m_password.empty() && !m_loginBase.empty())
+  {
+    m_transport.clearSession();
+    m_loginBase.clear();
+  }
+  lineup = m_lineupId;
+  if (lineup.empty())
+  {
+    if (m_autoLineupBase != base || m_autoLineup.empty())
+    {
+      core::CoaxClient client(base, m_transport);
+      const std::vector<core::LineupDesc> lineups = client.lineups();
+      const core::ParseDiagnostics diag = client.diagnostics();
+      logDiagnostics(diag, "lineups");
+      m_autoLineup.clear();
+      if (!diag.notes.empty())
+      {
+        ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: could not read the lineup list from %s", base.c_str());
+      }
+      else
+      {
+        for (const auto& item : lineups)
+          if (item.enabled)
+          {
+            m_autoLineup = item.id;
+            break;
+          }
+        if (m_autoLineup.empty() && !lineups.empty())
+          m_autoLineup = lineups.front().id;
+        m_autoLineupBase = base;
+      }
+    }
+    lineup = m_autoLineup;
+    if (lineup.empty())
+      return false;
+    ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: using lineup '%s' on %s", lineup.c_str(), base.c_str());
+  }
+  return true;
+}
+
+void CInstanceCoax::rewriteStreamLocked(core::StreamDesc& stream, const std::string& base)
+{
+  if (stream.url.empty() || base.empty())
+    return;
+  const std::size_t scheme = stream.url.find("://");
+  if (scheme == std::string::npos)
+    return;
+  const std::size_t slash = stream.url.find('/', scheme + 3);
+  if (slash == std::string::npos)
+    return;
+  const std::string path = stream.url.substr(slash);
+  if (path.compare(0, 8, "/stream/") != 0)
+    return;   // provider DRM URLs stay verbatim
+  const std::string cookie = m_transport.cookie();
+  stream.url = base + path;
+  if (!cookie.empty())
+    stream.headers["Cookie"] = cookie;
+}
+
 bool CInstanceCoax::fetchChannelsLocked()
 {
+  std::string base, lineup;
+  if (!resolveConnectionLocked(base, lineup))
+  {
+    m_channels.clear();
+    m_streamByUid.clear();
+    m_cacheValid = false;
+    return false;
+  }
   // A fresh CoaxClient per fetch: its base URL is fixed at
   // construction in core, while server_url is a mutable setting.
-  // Construction is trivial next to the HTTP round trip, the
-  // diagnostics snapshot below belongs unambiguously to this call,
-  // and m_mutex (held by every caller) serializes the transport.
-  core::CoaxClient client(m_serverUrl, m_transport);
-  std::vector<core::ChannelDesc> channels = client.channels(m_lineupId);
+  core::CoaxClient client(base, m_transport);
+  std::vector<core::ChannelDesc> channels = client.channels(lineup);
   const core::ParseDiagnostics diag = client.diagnostics(); // snapshot, immediately
   logDiagnostics(diag, "channels");
 
@@ -164,13 +285,15 @@ bool CInstanceCoax::fetchChannelsLocked()
     // lineup_id setting change.
     ::kodi::Log(ADDON_LOG_ERROR,
               "pvr.coax: lineup '%s' not found at %s (HTTP 404); check the lineup_id setting",
-              m_lineupId.c_str(), m_serverUrl.c_str());
+              lineup.c_str(), base.c_str());
     m_lineup404Logged = true;
   }
   if (!saw404)
     m_lineup404Logged = false;
 
   m_channels = std::move(channels);
+  for (auto& ch : m_channels)
+    rewriteStreamLocked(ch.stream, base);
   m_streamByUid.clear();
   for (const auto& ch : m_channels)
     m_streamByUid[ch.uid] = ch.stream;
@@ -397,9 +520,12 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
     std::lock_guard<std::mutex> lock(m_mutex);
     // Fresh client per call (see fetchChannelsLocked): diagnostics
     // belong to exactly this fetch and the setting URL is current.
-    core::CoaxClient client(m_serverUrl, m_transport);
+    std::string base, lineup;
+    if (!resolveConnectionLocked(base, lineup))
+      return PVR_ERROR_NO_ERROR;
+    core::CoaxClient client(base, m_transport);
     const std::vector<core::EpgDesc> entries = client.epg(
-        m_lineupId, static_cast<std::uint32_t>(channelUid),
+        lineup, static_cast<std::uint32_t>(channelUid),
         static_cast<std::int64_t>(start), static_cast<std::int64_t>(end));
     const core::ParseDiagnostics diag = client.diagnostics(); // snapshot, immediately
     logDiagnostics(diag, "epg");

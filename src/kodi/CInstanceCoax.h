@@ -40,6 +40,7 @@
 #include <kodi/addon-instance/PVR.h>
 
 #include "CurlTransport.h"
+#include "LocalDiscovery.h"
 #include "core/CoaxClient.h"
 #include "core/Parse.h"
 #include "core/Translate.h"
@@ -125,14 +126,24 @@ private:
   // same call, never discarding a note.
   bool fetchChannelsLocked();
   bool ensureChannelsLocked();
+  // Auto-discovery / remote sign-in helpers (m_mutex held).
+  bool resolveConnectionLocked(std::string& base, std::string& lineup);
+  void rewriteStreamLocked(core::StreamDesc& stream, const std::string& base);
   void logDiagnostics(const core::ParseDiagnostics& diag, const char* what);
   static bool hasHttpStatusNote(const core::ParseDiagnostics& diag, const char* status);
   std::vector<std::string> groupNamesLocked() const;
 
   // Settings (resources/instance-settings.xml ids; defaults mirror
   // the XML — per-instance scope, see that file's header verdict).
-  std::string m_serverUrl{"http://127.0.0.1:7780"};
-  std::string m_lineupId{"main"};
+  std::string m_serverUrl;      // empty: discover coax on the LAN (_coax._tcp.local)
+  std::string m_lineupId;       // empty: first lineup coax offers
+  std::string m_username;       // remote coax account (Cloudflare Tunnel)
+  std::string m_password;
+  std::string m_discoveredUrl;
+  std::string m_autoLineup;
+  std::string m_autoLineupBase;
+  std::string m_loginBase;
+  std::time_t m_discoveryRetry{0};
 
   CurlTransport m_transport;
 

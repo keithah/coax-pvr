@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
   Per-instance settings (iptvsimple pattern, Plan B B0/B5):
-  one addon instance per coax lineup; the user adds an instance and
-  sets server_url + lineup_id on it.
+  one addon instance per coax lineup. Leave server_url and lineup_id
+  empty for automatic LAN discovery (_coax._tcp.local mDNS, first
+  lineup), or set them for a remote coax through the Cloudflare Tunnel
+  with username + password.
 
   Filename verdict (resolved 2026-12-14 from xbmc source, both
   majors — NOT a guess, and the two names are NOT aliases):
@@ -45,20 +47,39 @@
     <category id="general" label="30010" help="30600">
       <group id="1" label="30010">
 
-        <!-- Base URL of the coax server, e.g. http://coax:7780 (no trailing path) -->
+        <!-- Base URL of the coax server; empty = discover a local coax on the LAN -->
         <setting id="server_url" type="string" label="30011" help="30601">
           <level>0</level>
-          <default>http://127.0.0.1:7780</default>
+          <default></default>
           <constraints>
             <allowempty>true</allowempty>
           </constraints>
           <control type="edit" format="string" />
         </setting>
 
-        <!-- coax lineup id for this instance, e.g. main -->
+        <!-- coax lineup id for this instance; empty = first lineup coax offers -->
         <setting id="lineup_id" type="string" label="30012" help="30602">
           <level>0</level>
-          <default>main</default>
+          <default></default>
+          <constraints>
+            <allowempty>true</allowempty>
+          </constraints>
+          <control type="edit" format="string" />
+        </setting>
+
+        <!-- Remote coax account (Cloudflare Tunnel): used to sign in at /api/auth/login -->
+        <setting id="username" type="string" label="30014" help="30604">
+          <level>0</level>
+          <default></default>
+          <constraints>
+            <allowempty>true</allowempty>
+          </constraints>
+          <control type="edit" format="string" />
+        </setting>
+
+        <setting id="password" type="string" label="30015" help="30605">
+          <level>0</level>
+          <default></default>
           <constraints>
             <allowempty>true</allowempty>
           </constraints>

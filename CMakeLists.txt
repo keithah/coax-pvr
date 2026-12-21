@@ -74,16 +74,22 @@ include_directories(${KODI_INCLUDE_DIR}/..
                     ${CURL_INCLUDE_DIRS})
 
 set(DEPLIBS ${CURL_LIBRARIES})
+if(WIN32)
+  set(DEPLIBS ${DEPLIBS} ws2_32)
+endif()
 
 set(PVRCOAX_SOURCES src/kodi/addon.cpp
                     src/kodi/CInstanceCoax.cpp
                     src/kodi/CurlTransport.cpp
+                    src/kodi/LocalDiscovery.cpp
                     src/core/CoaxClient.cpp
+                    src/core/Mdns.cpp
                     src/core/Parse.cpp
                     src/core/Translate.cpp)
 
 set(PVRCOAX_HEADERS src/kodi/CInstanceCoax.h
                     src/kodi/CurlTransport.h
+                    src/kodi/LocalDiscovery.h
                     src/core/CoaxClient.h
                     src/core/Types.h
                     src/core/Parse.h
