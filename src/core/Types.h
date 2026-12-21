@@ -11,7 +11,7 @@
 //     -> [{"uid":int,"number":"2.1","name":str,"logo":str,
 //          "group":str,"groups":[str],
 //          "stream_url":str,                       // flat mirror == stream.url
-//          "stream":{"kind":"ts"|"hls","url":str,"is_realtime":bool,
+//          "stream":{"kind":"ts"|"hls"|"dash","url":str,"is_realtime":bool,
 //                    "headers":{str:str}?,         // only when non-empty
 //                    "drm":{...}?,                 // only when present (D-A1 gated)
 //                    "extra_properties":{str:str}?}}]
@@ -24,10 +24,12 @@
 //
 // drm block (only fields the server has data for, always
 // type/key_system/license_url):
-//   {"type":"widevine","key_system":"com.widevine.alpha",
-//    "license_url":str,"license_headers":{str:str},
+//   {"type":"widevine"|"playready"|"clearkey"|"fairplay",
+//    "key_system":str,"license_url":str,"license_headers":{str:str},
 //    "use_http_get":bool,"server_certificate":str?,"init_data":str?,
-//    "priority":int,"force_single_session":bool}
+//    "priority":int,"force_single_session":bool,
+//    "server_certificate_url":str?,"content_id":str?,"req_data":str?,
+//    "wrapper":str?,"unwrapper":str?,"unwrapper_params":{str:str}?}
 //
 // INVARIANT: no Kodi header may be included from anything under
 // src/core/ (Plan B B1(d); CI include-grep guard proves it —
@@ -48,6 +50,7 @@ enum class StreamKind
 {
   Ts,
   Hls,
+  Dash,
   Unknown, // unknown wire "kind": url retained, translator falls back plain
 };
 
@@ -62,6 +65,13 @@ struct DrmDesc
   std::optional<std::string> initData;    // wire init_data
   int priority = 0;
   bool forceSingleSession = false;
+  // FairPlay (Piers AVPlayer) optional wire fields.
+  std::optional<std::string> serverCertUrl; // wire server_certificate_url
+  std::optional<std::string> contentId;     // wire content_id
+  std::optional<std::string> reqData;       // wire req_data (base64 template)
+  std::optional<std::string> wrapper;       // wire wrapper
+  std::optional<std::string> unwrapper;     // wire unwrapper
+  std::map<std::string, std::string> unwrapperParams; // wire unwrapper_params
 };
 
 struct StreamDesc

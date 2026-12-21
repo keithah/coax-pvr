@@ -57,10 +57,12 @@ of reserved chars per the B0 encoder; assert byte-for-byte in B4).
 | 3 | `hls` clear, no headers | `inputstream=inputstream.adaptive`, mimetype `application/x-mpegURL`, **never** `manifest_type`; `streamurl=<url>`, `isrealtimestream` per input | same (in particular: no header props at all) |
 | 3a | `hls` clear + headers | adaptive base + headers **duplicated**: `inputstream.adaptive.manifest_headers=<block>` **and** `inputstream.adaptive.stream_headers=<block>` | adaptive base + single `inputstream.adaptive.common_headers=<block>` (only) |
 | 3b | `hls` clear + `extra_properties` naming a different player (e.g. ffmpegdirect) | extra properties applied last/win (see #9); the named player wins over adaptive | same |
-| 4 | `hls` + `drm{type:"widevine", key_system:"com.widevine.alpha", license_url, license_headers:{...}}` | adaptive base + `inputstream.adaptive.license_type=com.widevine.alpha` (full-form keysystem; raw `"widevine"` is rejected by IA) + `inputstream.adaptive.license_key=<license_url>\|<urlenc-headers>\|R{SSM}\|R` when license_headers present, else bare `<license_url>`. **There is NO license-headers property.** Single-form only: never emit the pipe form and `inputstream.adaptive.drm_legacy` together (IA errors on the mix). Log any unexpressed optional field as a diagnostic — never silently | adaptive base + single property `inputstream.adaptive.drm` = JSON (schema below). **There is NO license-headers property** |
+| 4 | `hls` or `dash` + `drm{type:"widevine", key_system:"com.widevine.alpha", license_url, license_headers:{...}}` | adaptive base + `inputstream.adaptive.license_type=com.widevine.alpha` (full-form keysystem; raw `"widevine"` is rejected by IA) + `inputstream.adaptive.license_key=<license_url>\|<urlenc-headers>\|R{SSM}\|R` when license_headers present, else bare `<license_url>`. **There is NO license-headers property.** Single-form only: never emit the pipe form and `inputstream.adaptive.drm_legacy` together (IA errors on the mix). Log any unexpressed optional field as a diagnostic — never silently | adaptive base + single property `inputstream.adaptive.drm` = JSON (schema below). **There is NO license-headers property** |
 | 4a | `hls` + drm, wire `key_system` absent/short (`"widevine"`) | map: `widevine→com.widevine.alpha`, `playready→com.microsoft.playready`, `clearkey→org.w3.clearkey`; a wire `key_system` already full-form is preferred verbatim. **Clearkey on Omega is the exception:** emit `inputstream.adaptive.drm_legacy="<ks>\|<url>\|<headers>"` INSTEAD of license_type/license_key (IA rejects `license_key` for `org.w3.clearkey`); widevine/playready keep the pipe form; never both forms. Empty `drm.type` + valid full-form `key_system`: `key_system` is the type signal (mapped/known ⇒ DRM path, unknown ⇒ plain fallback) | same mapping into the JSON object's key (`org.w3.clearkey` on Piers is a JSON key; Piers still uses the single `inputstream.adaptive.drm` JSON) |
 | 4b | `hls` + drm, no license_headers | `inputstream.adaptive.license_key=<license_url>` bare (WVCdmAdapter appends defaults); clearkey: `inputstream.adaptive.drm_legacy="<ks>\|<url>"` | JSON `license` object without `req_headers` (omit absent optionals) |
 | 4c | `hls` + drm, optional fields present (`use_http_get:true`, `server_certificate`, `init_data`, `priority≠0`, `force_single_session:true`) | each field either expressed via pipe/`drm_legacy` or logged as a diagnostic naming the field (assert the diagnostic list, field by field) | expressed in JSON (schema below); `use_http_get:false` case asserts `use_http_get_request:false`; negative `priority` ⇒ `0` + diagnostic `negative_priority_defaulted` |
+| 4d | `dash` + widevine/playready/clearkey drm | same as case 4 with `mimetype=application/dash+xml` (DASH MPD URL); never `manifest_type` | same as case 4 with `mimetype=application/dash+xml` |
+| 4e | `hls` + `drm{type:"fairplay", key_system:"com.apple.fps", license_url, server_certificate or server_certificate_url, license_headers?, req_data?, wrapper?, unwrapper?, unwrapper_params?, content_id?}` | `fairplay_unsupported` diagnostic + plain fallback (Omega has no FairPlay path) | Piers AVPlayer only: `streamurl`, `mimetype=application/x-mpegURL`, `isrealtimestream`, `avplayer.manifest_headers`/`avplayer.stream_headers` when headers present, and `avplayer.drm` JSON `{"com.apple.fps":{"license":{...}}}`. No `inputstream`/`inputstream.adaptive.*`. Missing both certificate fields -> `drm_server_certificate_missing` + plain fallback. FairPlay on non-HLS -> `fairplay_requires_hls` + plain fallback |
 | 5 | unknown `drm.type` (retained verbatim by parser; empty type + unknown key_system likewise) | log-diagnostic + plain fallback `{streamurl=<url>, isrealtimestream}` — **not** adaptive-without-license guessing | same |
 | 6 | unknown `kind` (`StreamKind::Unknown`, url retained) | log-diagnostic + plain fallback `{streamurl=<url>, isrealtimestream}` | same |
 | 7 | `extra_properties` present (any kind) | applied **last, verbatim**, overriding collisions from cases 1–4 | same |
@@ -107,6 +109,27 @@ keysystem object; omit absent optionals. `unwrapper_params` and
 ⇒ emitted `0` + diagnostic `negative_priority_defaulted`. B4 asserts
 the **exact string** for the full-field DRM fixture (Plan B B4:
 headers/cert/initData all set).
+
+## Piers `avplayer.drm` FairPlay JSON (case 4e)
+
+```json
+{"com.apple.fps": {"license": {
+  "server_url": "https://lic.example/fps",
+  "server_certificate": "...",
+  "server_certificate_url": "https://lic/cert",
+  "req_headers": "Name=UrlEncode(value)&...",
+  "req_data": "...",
+  "wrapper": "...",
+  "unwrapper": "...",
+  "unwrapper_params": {"path_data": "..."},
+  "content_id": "..."
+}}}
+```
+
+Optional keys are omitted when absent; `server_certificate` and/or
+`server_certificate_url` must be present. Emitted only for Piers and
+only for HLS. Headers go on `avplayer.manifest_headers` and
+`avplayer.stream_headers` (same header encoder).
 
 Cross-plan dependency (flagged, not resolved here): a coax-proxied short
 license URL (Plan A D-A1 Option 2) remains the cleaner fix if the Omega

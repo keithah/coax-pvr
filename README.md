@@ -14,8 +14,20 @@ for Omega (PVR 8.3.0) and Piers (PVR 9.2.0) with GCC and Clang.
 The Omega zip loaded in Kodi 21.3-Omega (Flatpak, Linux x86_64)
 against the production coax: 24 channel groups, 166 channels,
 EPG programs, and a TS tune opened through coax's `/stream` URL.
+On 2026-12-20 the addon was also built for macOS ARM64 against
+the Piers dev-kit, installed in the Piers 23 portable profile on
+mbpdev, and its direct Widevine path was verified against the
+production coax `drm` lineup without any mock: production coax
+now emits `hls` and `dash` streams with real `drm` blocks captured
+from FastChannels manifests. Piers selected `com.widevine.alpha`,
+initialized Widevine CDM 4.10.3112.0, got a USABLE license, and
+played live H.264/AAC (HLS) and a live DASH channel with a
+successful license update. FairPlay is implemented in the server
+and Piers AVPlayer translator (`avplayer.drm`, `com.apple.fps`),
+but live FairPlay was not verified: FastChannels has no FairPlay
+certificate or license endpoint.
 See `docs/integration-checklist.md` for the record and what is
-still untested (clear-HLS, DRM, non-Linux platforms).
+still untested (clear-HLS, live FairPlay, other platforms).
 
 Licensed GPL-2.0-or-later (see `LICENSE`) — the Kodi-repo convention,
 deliberately asymmetric with the MIT-licensed coax server.
