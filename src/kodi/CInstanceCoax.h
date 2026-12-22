@@ -129,8 +129,11 @@ private:
   bool ensureChannelsLocked();
   // Auto-discovery / remote sign-in helpers (m_mutex held).
   bool resolveConnectionLocked(std::string& base, std::string& lineup);
-  bool loginLocked(const std::string& base, bool force);
+  bool loginLocked(const std::string& base);
+  bool renewSessionLocked(const std::string& base);
   void rewriteStreamLocked(core::StreamDesc& stream, const std::string& base);
+  core::StreamDesc withSessionLocked(const core::StreamDesc& stream);
+  void dropDeadDiscoveryLocked(bool fetchOk);
   void logDiagnostics(const core::ParseDiagnostics& diag, const char* what);
   static bool hasHttpStatusNote(const core::ParseDiagnostics& diag, const char* status);
   std::vector<std::string> groupNamesLocked() const;
@@ -147,6 +150,9 @@ private:
   std::string m_loginBase;
   std::time_t m_discoveryRetry{0};
   std::time_t m_loginRetry{0};
+  // The base in use came from mDNS discovery, not from the setting: it never receives the account credentials, and
+  // it is forgotten when it stops answering.
+  bool m_baseFromDiscovery{false};
 
   CurlTransport m_transport;
 

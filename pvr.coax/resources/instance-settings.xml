@@ -83,7 +83,8 @@
           <constraints>
             <allowempty>true</allowempty>
           </constraints>
-          <control type="edit" format="string" />
+          <!-- hidden: Kodi shows a password field (masked), not the account password in clear text -->
+          <control type="edit" format="string"><hidden>true</hidden></control>
         </setting>
 
         <!--

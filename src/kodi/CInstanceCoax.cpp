@@ -171,10 +171,10 @@ void CInstanceCoax::logDiagnostics(const core::ParseDiagnostics& diag, const cha
     ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: %s: %s", what, note.c_str());
 }
 
-bool CInstanceCoax::loginLocked(const std::string& base, bool force)
+bool CInstanceCoax::loginLocked(const std::string& base)
 {
   const std::time_t now = std::time(nullptr);
-  if (!force && m_loginRetry != 0 && now < m_loginRetry)
+  if (m_loginRetry != 0 && now < m_loginRetry)
     return false;
   if (m_transport.login(base, m_username, m_password))
   {
@@ -187,13 +187,39 @@ bool CInstanceCoax::loginLocked(const std::string& base, bool force)
   return false;
 }
 
+// A request answered 401 says the kept session is gone; ask for a new one once. The account credentials only ever go
+// to the server the user configured: a base found by mDNS is answered by whoever wins the race on the LAN, and coax
+// lets a LAN client in without a sign-in anyway. The 30 s backoff of a failed sign-in stays (a wrong password is not
+// tried on every poll), and a session that worked a moment ago has a zero deadline, so it is renewed at once.
+bool CInstanceCoax::renewSessionLocked(const std::string& base)
+{
+  if (m_baseFromDiscovery || (m_username.empty() && m_password.empty()))
+    return false;
+  m_transport.clearSession();
+  m_loginBase.clear();
+  return loginLocked(base);
+}
+
+// A discovered address that stopped answering (a new DHCP lease) is forgotten, and looked for again after 30 s.
+// The address from the setting is the user's and is never dropped; a fetch that answered cleanly changes nothing.
+void CInstanceCoax::dropDeadDiscoveryLocked(bool fetchOk)
+{
+  if (fetchOk || !m_baseFromDiscovery)
+    return;
+  m_discoveredUrl.clear();
+  m_discoveryRetry = std::time(nullptr) + 30;
+  m_baseFromDiscovery = false;
+}
+
 bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& lineup)
 {
   base = m_serverUrl;
   while (!base.empty() && base.back() == '/')
     base.pop_back();
+  m_baseFromDiscovery = false;
   if (base.empty())
   {
+    m_baseFromDiscovery = true;
     const std::time_t now = std::time(nullptr);
     if (!m_discoveredUrl.empty() && m_discoveryRetry == 0)
       base = m_discoveredUrl;
@@ -215,8 +241,9 @@ bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& line
       return false;
     }
   }
-  if ((!m_username.empty() || !m_password.empty()) && m_loginBase != base)
-    loginLocked(base, false);
+  // Credentials go only to the server the user configured, never to one an mDNS answer named.
+  if (!m_baseFromDiscovery && (!m_username.empty() || !m_password.empty()) && m_loginBase != base)
+    loginLocked(base);
   else if (m_username.empty() && m_password.empty() && !m_loginBase.empty())
   {
     m_transport.clearSession();
@@ -227,10 +254,16 @@ bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& line
   {
     if (m_autoLineupBase != base || m_autoLineup.empty())
     {
-      core::CoaxClient client(base, m_transport);
-      const std::vector<core::LineupDesc> lineups = client.lineups();
-      const core::ParseDiagnostics diag = client.diagnostics();
+      const auto fetchLineups = [&]() {
+        core::CoaxClient client(base, m_transport);
+        std::vector<core::LineupDesc> got = client.lineups();
+        return std::make_pair(std::move(got), client.diagnostics());
+      };
+      auto [lineups, diag] = fetchLineups();
+      if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
+        std::tie(lineups, diag) = fetchLineups();   // the kept session expired: renew it once, then retry
       logDiagnostics(diag, "lineups");
+      dropDeadDiscoveryLocked(diag.notes.empty());
       m_autoLineup.clear();
       if (!diag.notes.empty())
       {
@@ -270,10 +303,19 @@ void CInstanceCoax::rewriteStreamLocked(core::StreamDesc& stream, const std::str
   const std::string path = stream.url.substr(slash);
   if (path.compare(0, 8, "/stream/") != 0)
     return;   // provider DRM URLs stay verbatim
-  const std::string cookie = m_transport.cookie();
   stream.url = base + path;
-  if (!cookie.empty())
-    stream.headers["Cookie"] = cookie;
+}
+
+// The cached stream entry with the session cookie that is current now, as playback properties are built from it. The
+// cookie is not kept in the cache: a renewed session (a 401 on the guide) or a change of account would otherwise
+// leave playback sending the old one.
+core::StreamDesc CInstanceCoax::withSessionLocked(const core::StreamDesc& stream)
+{
+  core::StreamDesc out = stream;
+  const std::string cookie = m_transport.cookie();
+  if (!cookie.empty() && out.url.find("/stream/") != std::string::npos)
+    out.headers["Cookie"] = cookie;
+  return out;
 }
 
 bool CInstanceCoax::fetchChannelsLocked()
@@ -296,16 +338,10 @@ bool CInstanceCoax::fetchChannelsLocked()
     diag = client.diagnostics();
   };
   fetch();
-  if (hasHttpStatusNote(diag, "401") && (!m_username.empty() || !m_password.empty()))
-  {
-    // The kept session expired: sign in again once and retry the fetch.
-    m_transport.clearSession();
-    m_loginBase.clear();
-    m_loginRetry = 0;
-    if (loginLocked(base, true))
-      fetch();
-  }
+  if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
+    fetch();   // the kept session expired: renewed once, then the fetch again
   logDiagnostics(diag, "channels");
+  dropDeadDiscoveryLocked(diag.notes.empty());
 
   const bool saw404 = hasHttpStatusNote(diag, "404");
   if (saw404 && !m_lineup404Logged)
@@ -519,7 +555,7 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
       return PVR_ERROR_FAILED;
     }
 
-    const core::TranslatedStream translated = core::translate(it->second, kCoaxTarget);
+    const core::TranslatedStream translated = core::translate(withSessionLocked(it->second), kCoaxTarget);
     for (const auto& note : translated.diagnostics)
       ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: translate uid=%u: %s", uid, note.c_str());
 
@@ -561,16 +597,10 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
       return std::make_pair(std::move(got), client.diagnostics());
     };
     auto [entries, diag] = fetch();
-    if (hasHttpStatusNote(diag, "401") && (!m_username.empty() || !m_password.empty()))
-    {
-      // The kept session expired: sign in again once and retry the EPG fetch.
-      m_transport.clearSession();
-      m_loginBase.clear();
-      m_loginRetry = 0;
-      if (loginLocked(base, true))
-        std::tie(entries, diag) = fetch();
-    }
+    if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
+      std::tie(entries, diag) = fetch();   // the kept session expired: renewed once, then the EPG again
     logDiagnostics(diag, "epg");
+    dropDeadDiscoveryLocked(diag.notes.empty());
 
     unsigned int skippedZeroUid = 0;
     for (const auto& entry : entries)
