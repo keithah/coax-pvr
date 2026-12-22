@@ -36,7 +36,7 @@ from pathlib import Path
 REPOSITORY_ID = "repository.coax"
 REPOSITORY_NAME = "Coax Add-ons"
 REPOSITORY_VERSION = "0.1.0"
-REPOSITORY_PROVIDER = "Keith A. H."
+REPOSITORY_PROVIDER = "keithah"
 RAW_REPOSITORY_BASE_URL = "https://raw.githubusercontent.com/keithah/coax-pvr/main"
 GITHUB_REPOSITORY_URL = "https://github.com/keithah/coax-pvr"
 REPOSITORY_ICON = "pvr.coax/icon.png"
