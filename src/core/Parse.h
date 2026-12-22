@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Pure helpers + tolerant parsing declarations (Plan B, Task B1).
-// Declarations only in this scaffold; implementations land in Parse.cpp
-// at B1/B4. Never throw across the Kodi ABI boundary: missing optional
+// Never throw across the Kodi ABI boundary: missing optional
 // keys, unknown kind/drm.type and wrong-typed fields resolve to the
 // defaults in Types.h, with unknown values retained where pinned.
 
@@ -9,6 +8,7 @@
 
 #include "Types.h"
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,26 +34,27 @@ struct NumberParts
 
 NumberParts parse_number(const std::string& wire);
 
-// --- header-block encoder (Plan B B2, B0-verified) -----------------------
-// Encoder pinned: "Name=UrlEncode(value)" pairs joined with "&"
-// (names raw, values percent-encoded; sorted keys for deterministic
-// tests). Used for: TS streamurl pipe suffix, Omega
-// inputstream.adaptive.manifest_headers/stream_headers, Piers
-// inputstream.adaptive.common_headers, and license header strings.
+// --- header-block encoder ------------------------------------------------
+// "Name=UrlEncode(value)" pairs joined with "&" (names raw, sorted keys).
+// Used for the headers of a license request on both Kodi versions.
 std::string encode_header_block(const std::map<std::string, std::string>& headers);
 
-// Percent-encode one header value (UrlEncode). Declared here so the
-// translator and the TS pipe-string path share exactly one encoder.
+// Percent-encode one value (UrlEncode).
 std::string url_encode_value(const std::string& value);
 
-// --- tolerant wire parsing (Plan B B1(c)) --------------------------------
-// Defaults: is_realtime=false if absent, priority=0, bools false,
-// strings "". Unknown kind string -> StreamKind::Unknown (url retained).
-// Unknown drm.type retained verbatim (translator decides fallback).
-// Malformed JSON -> empty result + diagnostic, never an exception out.
+// A JSON string literal, quotes included (bytes >= 0x20 pass through).
+std::string json_escape(const std::string& s);
+
+// --- tolerant wire parsing -----------------------------------------------
+// An absent field is false, 0 or ""; an unknown key is ignored. An unknown
+// "kind" is StreamKind::Unknown. Malformed JSON gives an empty result and a
+// note, never an exception.
 struct ParseDiagnostics
 {
   std::vector<std::string> notes;
+  // The whole answer is unusable (HTTP error, no answer, malformed or
+  // wrong-shaped body). A note about one field leaves this false.
+  bool failed = false;
 };
 
 ParseDiagnostics parse_stream_kind(const std::string& s, StreamKind& out);
@@ -66,6 +67,9 @@ ParseDiagnostics parse_stream_kind(const std::string& s, StreamKind& out);
 std::vector<LineupDesc> parse_lineups_json(const std::string& body, ParseDiagnostics& diag);
 std::vector<ChannelDesc> parse_channels_json(const std::string& body, ParseDiagnostics& diag);
 std::vector<EpgDesc> parse_epg_json(const std::string& body, ParseDiagnostics& diag);
-Capabilities parse_capabilities_json(const std::string& body, ParseDiagnostics& diag);
+
+// One text field of a JSON object, or "" when it is absent, not text, or the
+// body is not a JSON object. For the answers of which one field is used.
+std::string parse_string_field(const std::string& body, const char* key);
 
 } // namespace coax::core

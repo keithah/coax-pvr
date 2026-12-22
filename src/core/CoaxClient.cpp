@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Transport-injected client (B1). Never throws out: HTTP errors,
-// transport exceptions and malformed bodies become empty/default
-// results plus a note in diagnostics() (most-recent-call scope).
+// transport exceptions and malformed bodies become empty results plus
+// a note in diagnostics() (most-recent-call scope) with `failed` set.
 
 #include "CoaxClient.h"
 
 #include "Parse.h"
 
 #include <cstdint>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,125 +17,99 @@ namespace coax::core
 namespace
 {
 
-std::string strip_trailing_slashes(std::string base)
+// One GET of base + path, parsed by `parse`: the shape every call shares.
+template <typename Parse>
+auto fetch(ITransport& transport, const std::string& base, const std::string& path,
+           ParseDiagnostics& diag, Parse parse) -> decltype(parse(std::string(), diag))
 {
-  while (!base.empty() && base.back() == '/')
-    base.pop_back();
-  return base;
-}
-
-// Percent-encode one path segment (unreserved bytes pass through).
-std::string encode_path_segment(const std::string& s)
-{
-  static const char* HEX = "0123456789ABCDEF";
-  std::string out;
-  for (const unsigned char c : s)
+  diag = ParseDiagnostics{};
+  try
   {
-    const bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-                            (c >= '0' && c <= '9') || c == '-' || c == '_' ||
-                            c == '.' || c == '~';
-    if (unreserved)
-      out.push_back(static_cast<char>(c));
-    else
+    const HttpResponse resp = transport.get(base + path, {});
+    if (resp.status < 200 || resp.status >= 300)
     {
-      out.push_back('%');
-      out.push_back(HEX[(c >> 4) & 0xF]);
-      out.push_back(HEX[c & 0xF]);
+      diag.notes.push_back("http_status:" + std::to_string(resp.status));
+      diag.failed = true;
+      return {};
     }
+    return parse(resp.body, diag);
   }
-  return out;
+  catch (...)
+  {
+    diag.notes.push_back("transport_exception");
+    diag.failed = true;
+    return {};
+  }
 }
 
 } // namespace
 
+std::string strip_trailing_slashes(std::string url)
+{
+  while (!url.empty() && url.back() == '/')
+    url.pop_back();
+  return url;
+}
+
+std::string typed_server_url(const std::string& typed)
+{
+  const std::string url = strip_trailing_slashes(typed);
+  return url.empty() || url.find("://") != std::string::npos ? url : "http://" + url;
+}
+
+bool starts_with(const std::string& text, const std::string& prefix)
+{
+  return text.compare(0, prefix.size(), prefix) == 0;
+}
+
+void rewrite_to_base(std::string& url, const std::string& path, const std::string& base)
+{
+  const std::size_t scheme = url.find("://");
+  if (scheme == std::string::npos)
+    return;
+  const std::size_t slash = url.find('/', scheme + 3);
+  if (slash != std::string::npos && url.compare(slash, path.size(), path) == 0)
+    url = base + url.substr(slash);
+}
+
+std::string CoaxClient::server_version()
+{
+  return fetch(m_transport, m_baseUrl, "/client/v1/server", m_diagnostics,
+               [](const std::string& body, ParseDiagnostics&) {
+                 return parse_string_field(body, "version");
+               });
+}
+
 std::vector<LineupDesc> CoaxClient::lineups()
 {
-  m_diagnostics = ParseDiagnostics{};
-  try
-  {
-    const std::string url = strip_trailing_slashes(m_baseUrl) + "/pvr/v1/lineups";
-    const HttpResponse resp = m_transport.get(url, {});
-    if (resp.status < 200 || resp.status >= 300)
-    {
-      m_diagnostics.notes.push_back("http_status:" + std::to_string(resp.status));
-      return {};
-    }
-    return parse_lineups_json(resp.body, m_diagnostics);
-  }
-  catch (...)
-  {
-    m_diagnostics.notes.push_back("transport_exception");
-    return {};
-  }
+  return fetch(m_transport, m_baseUrl, "/client/v1/lineups", m_diagnostics, parse_lineups_json);
 }
 
 std::vector<ChannelDesc> CoaxClient::channels(const std::string& lineupId)
 {
-  m_diagnostics = ParseDiagnostics{};
-  try
-  {
-    const std::string url = strip_trailing_slashes(m_baseUrl) + "/pvr/v1/lineups/" +
-                            encode_path_segment(lineupId) + "/channels";
-    const HttpResponse resp = m_transport.get(url, {});
-    if (resp.status < 200 || resp.status >= 300)
+  std::vector<ChannelDesc> out =
+      fetch(m_transport, m_baseUrl,
+            "/client/v1/lineups/" + url_encode_value(lineupId) + "/channels", m_diagnostics,
+            parse_channels_json);
+  for (ChannelDesc& channel : out)
+    for (StreamDesc& stream : channel.streams)
     {
-      m_diagnostics.notes.push_back("http_status:" + std::to_string(resp.status));
-      return {};
+      rewrite_to_base(stream.url, "/stream/", m_baseUrl);
+      for (std::string* url :
+           {&stream.drm.manifestUrl, &stream.drm.licenseUrl, &stream.drm.certificateUrl})
+        rewrite_to_base(*url, "/client/v1/drm/", m_baseUrl);
     }
-    return parse_channels_json(resp.body, m_diagnostics);
-  }
-  catch (...)
-  {
-    m_diagnostics.notes.push_back("transport_exception");
-    return {};
-  }
+  return out;
 }
 
 std::vector<EpgDesc> CoaxClient::epg(const std::string& lineupId, std::uint32_t channelUid,
                                      std::int64_t startEpoch, std::int64_t endEpoch)
 {
-  m_diagnostics = ParseDiagnostics{};
-  try
-  {
-    const std::string url = strip_trailing_slashes(m_baseUrl) + "/pvr/v1/lineups/" +
-                            encode_path_segment(lineupId) + "/epg?channel=" +
-                            std::to_string(channelUid) + "&start=" +
-                            std::to_string(startEpoch) + "&end=" +
-                            std::to_string(endEpoch);
-    const HttpResponse resp = m_transport.get(url, {});
-    if (resp.status < 200 || resp.status >= 300)
-    {
-      m_diagnostics.notes.push_back("http_status:" + std::to_string(resp.status));
-      return {};
-    }
-    return parse_epg_json(resp.body, m_diagnostics);
-  }
-  catch (...)
-  {
-    m_diagnostics.notes.push_back("transport_exception");
-    return {};
-  }
-}
-
-Capabilities CoaxClient::capabilities()
-{
-  m_diagnostics = ParseDiagnostics{};
-  try
-  {
-    const std::string url = strip_trailing_slashes(m_baseUrl) + "/pvr/v1/capabilities";
-    const HttpResponse resp = m_transport.get(url, {});
-    if (resp.status < 200 || resp.status >= 300)
-    {
-      m_diagnostics.notes.push_back("http_status:" + std::to_string(resp.status));
-      return Capabilities{};
-    }
-    return parse_capabilities_json(resp.body, m_diagnostics);
-  }
-  catch (...)
-  {
-    m_diagnostics.notes.push_back("transport_exception");
-    return Capabilities{};
-  }
+  return fetch(m_transport, m_baseUrl,
+               "/client/v1/lineups/" + url_encode_value(lineupId) + "/epg?channel=" +
+                   std::to_string(channelUid) + "&start=" + std::to_string(startEpoch) +
+                   "&end=" + std::to_string(endEpoch),
+               m_diagnostics, parse_epg_json);
 }
 
 } // namespace coax::core

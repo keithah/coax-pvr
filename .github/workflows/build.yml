@@ -1,147 +1,137 @@
 name: Build
-on: [push, pull_request]
-env:
-  app_id: pvr.coax
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 
-# Linux compile-test SKELETON (Plan B B0 remaining step, done 2026-12-14
-# from the reference addons — see docs/CI-RECIPES.md).
-#
-# Recipe copied in shape from kodi-pvr/pvr.hdhomerun and
-# kodi-pvr/pvr.iptvsimple (.github/workflows/build.yml, Omega and Q
-# branches): the two references are byte-identical except app_id and
-# the xbmc/xbmc ref (Omega -> Omega, Q -> master). There is no other
-# per-platform recipe in either repo's workflows to copy.
-#
-# STATUS: Linux build verified 2026-12-20 (run 50698188649): all
-# four matrix jobs (Omega/Piers x GCC/Clang) pass core tests,
-# Configure, Build and `make package-addons`, and upload
-# `pvr.coax/build/build/zips/<platform>/pvr.coax-<version>.zip`.
-# The Linux runner needs libcurl development headers because
-# CurlTransport includes <curl/curl.h> and CMake requires CURL;
-# they are installed below. This still proves nothing about
-# macOS/Windows/Android builds, tag-triggered release assets,
-# signing, or unsigned-load behaviour (all still unverified).
-#
-# Kodi-major matrix (added 2026-12-14): Omega (xbmc ref Omega) and
-# Piers (xbmc ref Piers — the branch B3 extracted its dev-kit
-# headers from; its existence on GitHub is itself only proven by
-# the first run) x GCC/Clang. The reference repos' Q branches use
-# xbmc ref master instead; that shape is NOT used here because
-# this scaffold targets the named Piers branch and its PVR 9.2.0
-# headers.
-#
-# COAX_KODI_TARGET propagation (verified 2026-12-20): the
-# cmake/addons recipe does NOT forward an arbitrary -D from the
-# outer configure to the addon. xbmc's cmake/addons/CMakeLists.txt
-# builds the addon through ExternalProject with a fixed BUILD_ARGS
-# list, so -DCOAX_KODI_TARGET=Piers on the outer cmake line would
-# land in the outer cache and silently do nothing for the addon.
-# Instead the matrix sets the COAX_KODI_TARGET *environment
-# variable* on the Configure and Build steps: the addon
-# sub-configure runs under `make` at build time (ExternalProject),
-# inheriting the step environment, and the addon CMakeLists.txt
-# consumes the env var as its COAX_KODI_TARGET cache-string
-# default (Omega/Piers, numeric 8/9 aliases accepted; an explicit
-# -D on a direct addon configure still wins). The writer and Piers
-# target define check pass in both CI jobs.
+permissions:
+  contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+# One installable zip per Kodi version and platform, through Kodi's own add-on
+# build (xbmc/cmake/addons). docs/CI-RECIPES.md explains the choices.
 jobs:
   build:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.kodi }} ${{ matrix.platform.name }}
+    runs-on: ${{ matrix.platform.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: "Omega GCC build"
-            kodi_ref: Omega
-            coax_kodi_target: Omega
-            CC: gcc
-            CXX: g++
-          - name: "Omega Clang build"
-            kodi_ref: Omega
-            coax_kodi_target: Omega
-            CC: clang
-            CXX: clang++
-          - name: "Piers GCC build"
-            kodi_ref: Piers
-            coax_kodi_target: Piers
-            CC: gcc
-            CXX: g++
-          - name: "Piers Clang build"
-            kodi_ref: Piers
-            coax_kodi_target: Piers
-            CC: clang
-            CXX: clang++
+        kodi: [Omega, Piers]
+        platform:
+          # The oldest Ubuntu runner: the zip loads only on a glibc at least as new.
+          - { name: linux-x86_64, os: ubuntu-22.04, tag: linux }
+          - { name: linux-aarch64, os: ubuntu-22.04-arm, tag: linux }
+          - { name: osx-arm64, os: macos-15, tag: osx-arm64, macos: "11.0" }
+          - { name: osx-x86_64, os: macos-15-intel, tag: osx-x86_64, macos: "10.15" }
+          - { name: windows-x86_64, os: windows-2022, tag: windows-x86_64, triplet: x64-windows-static-md }
+          - { name: android-aarch64, os: ubuntu-24.04, tag: android-aarch64, triplet: arm64-android, abi: arm64-v8a }
+          - { name: android-armv7, os: ubuntu-24.04, tag: android-armv7, triplet: arm-neon-android, abi: armeabi-v7a }
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The add-on is configured inside the outer build, which forwards no -D of ours: these reach it as environment.
+      COAX_KODI_TARGET: ${{ matrix.kodi }}
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.platform.macos }}
+      # The NDK Kodi Piers uses. Kodi's minimum Android API is 21 (Omega) and 24 (Piers).
+      NDK_VERSION: 28.2.13676358
+      ANDROID_API: ${{ matrix.kodi == 'Omega' && 21 || 24 }}
     steps:
-    - name: Checkout Kodi repo
-      uses: actions/checkout@v5
-      with:
-        repository: xbmc/xbmc
-        # Per matrix major: Omega -> ref Omega, Piers -> ref Piers
-        # (NOT master/Q; see header comment).
-        ref: ${{ matrix.kodi_ref }}
-        path: xbmc
-    - name: Checkout add-on repo
-      uses: actions/checkout@v5
-      with:
-        path: ${{ env.app_id }}
-    # Core unit tests (Task B4 harness, no Kodi SDK): plain
-    # compiler build of tests/test_core.cpp + src/core, run before
-    # the Kodi build so a core regression fails fast and cheap.
-    - name: Core unit tests
-      env:
-        CXX: ${{ matrix.CXX }}
-      run: |
-        mkdir -p ${app_id}/build
-        $CXX -std=c++17 -I${app_id}/src/core -I${app_id}/third_party \
-          ${app_id}/tests/test_core.cpp \
-          ${app_id}/src/core/Parse.cpp ${app_id}/src/core/Translate.cpp ${app_id}/src/core/CoaxClient.cpp ${app_id}/src/core/Mdns.cpp \
-          -o ${app_id}/build/test_core
-        ${app_id}/build/test_core
-    - name: Prepare
-      run: |
-        mkdir -p ${{ github.workspace }}/xbmc/cmake/addons/addons/${app_id}
-        echo ${app_id} ${{ github.workspace }}/${app_id} > ${{ github.workspace }}/xbmc/cmake/addons/addons/${app_id}/${app_id}.txt
-    # CurlTransport includes <curl/curl.h> and CMake requires find_package(CURL).
-    # The GitHub Ubuntu runner has no libcurl development headers by default.
-    - name: Install libcurl headers
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libcurl4-openssl-dev
-    - name: Configure
-      env:
-        CC: ${{ matrix.CC }}
-        CXX: ${{ matrix.CXX }}
-        # Addon CMakeLists cache-string default (see header
-        # comment: an outer -DCOAX_KODI_TARGET would NOT reach
-        # the addon through ExternalProject BUILD_ARGS).
-        COAX_KODI_TARGET: ${{ matrix.coax_kodi_target }}
-      run: |
-        cmake \
-          -B ${app_id}/build \
-          -DADDONS_TO_BUILD=${app_id} \
-          -DADDON_SRC_PREFIX=${{ github.workspace }} \
-          -DADDONS_DEFINITION_DIR=${{ github.workspace }}/xbmc/cmake/addons/addons \
-          -DCMAKE_BUILD_TYPE=Debug \
-          -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/xbmc/addons \
-          -DPACKAGE_ZIP=1 \
-          ${{ github.workspace }}/xbmc/cmake/addons
-    - name: Build
-      env:
-        CC: ${{ matrix.CC }}
-        CXX: ${{ matrix.CXX }}
-        # Load-bearing: the addon ExternalProject configure runs
-        # here, under make, and inherits this environment.
-        COAX_KODI_TARGET: ${{ matrix.coax_kodi_target }}
-      run: |
-        make -C ${app_id}/build -j$(getconf _NPROCESSORS_ONLN)
-    - name: Package addon zip
-      run: make -C ${app_id}/build package-addons
-    - name: Locate addon zip
-      run: find ${app_id}/build/build/zips -name '*.zip' -ls
-    - name: Upload addon zip
-      uses: actions/upload-artifact@v4
-      with:
-        name: pvr.coax-${{ matrix.kodi_ref }}-${{ matrix.CC }}
-        path: pvr.coax/build/build/zips/*/*.zip
-        if-no-files-found: error
+      - name: Checkout Kodi's add-on build system
+        uses: actions/checkout@v5
+        with:
+          repository: xbmc/xbmc
+          ref: ${{ matrix.kodi }}
+          path: xbmc
+          sparse-checkout: |
+            cmake
+            xbmc/addons
+            xbmc/interfaces/json-rpc/schema
+      - name: Checkout add-on
+        uses: actions/checkout@v5
+        with:
+          path: pvr.coax
+
+      - name: Core unit tests
+        run: |
+          case "$RUNNER_OS" in Linux) cxx=g++ ;; *) cxx=clang++ ;; esac
+          $cxx -std=c++17 -Ipvr.coax/src/core -Ipvr.coax/third_party \
+            pvr.coax/tests/test_core.cpp pvr.coax/src/core/*.cpp -o test_core.exe
+          ./test_core.exe
+
+      - name: Install libcurl headers
+        if: matrix.platform.tag == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+
+      - name: Install the Android NDK
+        if: matrix.platform.abi
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null <<< y
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      # Windows and Android have no libcurl to link to, so it goes into the add-on.
+      - name: Cache static libcurl
+        if: matrix.platform.triplet
+        uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ matrix.platform.triplet }}-${{ hashFiles('pvr.coax/ci/triplets/*') }}
+      - name: Build static libcurl
+        if: matrix.platform.triplet
+        run: |
+          mkdir -p vcpkg-cache
+          export VCPKG_DEFAULT_BINARY_CACHE="$PWD/vcpkg-cache"
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install curl --triplet ${{ matrix.platform.triplet }} \
+            --overlay-triplets=pvr.coax/ci/triplets
+
+      - name: Configure
+        run: |
+          rm -f pvr.coax/pvr.coax/*.zip # the published zip: Kodi packages everything in this folder
+          root=$(pwd -W 2>/dev/null || pwd) # Windows: D:/..., not /d/...
+          mkdir -p definitions/pvr.coax
+          echo "pvr.coax $root/pvr.coax" > definitions/pvr.coax/pvr.coax.txt
+          args=()
+          if [ -n "${{ matrix.platform.triplet }}" ]; then
+            vcpkg=${VCPKG_INSTALLATION_ROOT//\\//}
+            args+=("-DVCPKG_TARGET_TRIPLET=${{ matrix.platform.triplet }}" "-DVCPKG_OVERLAY_TRIPLETS=$root/pvr.coax/ci/triplets")
+            # The outer build passes on only the first search path, and vcpkg puts its own there.
+            args+=("-DKodi_DIR=$root/build/build/depends/lib/kodi")
+          fi
+          if [ -n "${{ matrix.platform.abi }}" ]; then
+            args+=("-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+                   "-DANDROID_ABI=${{ matrix.platform.abi }}" "-DANDROID_PLATFORM=android-$ANDROID_API"
+                   -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH
+                   -DOS=android) # Kodi names the library lib*.so by it
+          fi
+          # BUILD_ARGS_ext is the one list the outer build passes on to the add-on's configure.
+          forward=$(IFS=';'; echo "${args[*]}")
+          [ -z "$forward" ] || args+=("-DBUILD_ARGS_ext=$forward" "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake")
+          [ -z "${{ matrix.platform.abi }}" ] || args+=("-DCPU=${{ matrix.platform.abi }}")
+          [ "$RUNNER_OS" != Windows ] || args+=(-G "Visual Studio 17 2022" -A x64)
+          cmake -S xbmc/cmake/addons -B build "${args[@]}" \
+            -DADDONS_TO_BUILD=pvr.coax \
+            "-DADDON_SRC_PREFIX=$root" \
+            "-DADDONS_DEFINITION_DIR=$root/definitions" \
+            -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_INSTALL_PREFIX=$root/install" \
+            "-DPACKAGE_DIR=$root/zips" \
+            -DPACKAGE_ZIP=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Package
+        run: cmake --build build --config Release --target package-addons
+      - name: Check the zip
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" pvr.coax/ci/check-zip.py zips/*/*.zip ${{ matrix.platform.name }} ${{ matrix.platform.tag }}
+      - name: Upload the zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: pvr.coax-${{ matrix.kodi }}-${{ matrix.platform.name }}
+          path: zips/*/*.zip
+          if-no-files-found: error

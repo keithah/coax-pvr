@@ -1,79 +1,36 @@
-# Reference CI recipes — recorded 2026-12-14 (Plan B B0 remaining step)
+# CI: one add-on zip per Kodi version and platform
 
-Sources (raw files fetched 2026-12-14; copies kept in the scaffold
-scratch under `.ref-ci/` — evidence only, gitignored, not for commit):
+`.github/workflows/build.yml` builds the add-on on every pull request and every push to `main`, for Kodi Omega and
+Piers, and uploads one zip per combination (`pvr.coax-<Kodi>-<platform>`, on the run's page under *Artifacts*).
 
-- `kodi-pvr/pvr.hdhomerun` — `.github/workflows/{build,release}.yml`,
-  branches `Omega` and `Q`
-- `kodi-pvr/pvr.iptvsimple` — `.github/workflows/{build,release}.yml`,
-  branches `Omega` and `Q`
+| Platform | Runner | libcurl | Oldest system |
+| --- | --- | --- | --- |
+| linux-x86_64, linux-aarch64 | Ubuntu 22.04 | the system's | glibc 2.35 |
+| osx-arm64 | macOS 15 | the system's | macOS 11.0 |
+| osx-x86_64 | macOS 15 (Intel) | the system's | macOS 10.15 |
+| windows-x86_64 | Windows Server 2022, Visual Studio 2022 | static, Windows' own TLS | |
+| android-aarch64, android-armv7 | Ubuntu 24.04, NDK r28c | static, OpenSSL | API 21 (Omega), 24 (Piers) |
 
-(Note: the org is `kodi-pvr`, not `xbmc`. `xbmc/pvr.hdhomerun` and
-`xbmc/pvr.iptvsimple` do not exist — verified by 404. The default
-branch of both reference repos is `Q`.)
+Not built: 32-bit Windows, 32-bit ARM Linux, iOS and tvOS.
 
-## Findings
+## How it works
 
-1. **The two repos' `build.yml` are byte-identical except `app_id`.**
-   `release.yml` files are byte-identical between the two repos, and
-   identical across Omega/Q.
-2. **`build.yml` (the only build recipe either repo has):**
-   - Trigger: `push`, `pull_request`. Runner: `ubuntu-latest` only.
-   - Matrix: GCC (`gcc`/`g++`) and Clang (`clang`/`clang++`),
-     `fail-fast: false`.
-   - Steps: `actions/checkout@v5` of `xbmc/xbmc` (ref `Omega` on the
-     Omega branch; ref `master` on the Q branch — the only
-     Omega↔Q difference) into `xbmc/`, checkout of the addon repo
-     into `<app_id>/`, write
-     `xbmc/cmake/addons/addons/<app_id>/<app_id>.txt` containing
-     `<app_id> <workspace>/<app_id>`, then configure with
-     `cmake -B <app_id>/build -DADDONS_TO_BUILD=<app_id>
-     -DADDON_SRC_PREFIX=<workspace>
-     -DADDONS_DEFINITION_DIR=<workspace>/xbmc/cmake/addons/addons
-     -DCMAKE_BUILD_TYPE=Debug
-     -DCMAKE_INSTALL_PREFIX=<workspace>/xbmc/addons
-     -DPACKAGE_ZIP=1 <workspace>/xbmc/cmake/addons`
-     and `make -C <app_id>/build -j$(getconf _NPROCESSORS_ONLN)`.
-   - No dependency install step: whatever the addon's
-     `CMakeLists.txt` needs must come from the Kodi cmake/addons
-     machinery (which builds deps) — pvr.iptvsimple's
-     pugixml/ZLIB/lzma and pvr.hdhomerun's JsonCpp/hdhomerun are
-     `find_package(... REQUIRED)` deps resolved there, not apt jobs.
-2b. **Our adaptation:** pvr.coax adds `find_package(CURL REQUIRED)`
-    for `CurlTransport` (Kodi's dev-kit exposes no curl headers), so
-    the workflow runs `sudo apt-get install -y libcurl4-openssl-dev`
-    before Configure. The addon tree (`addon.xml.in`, `icon.png`,
-    `resources/`) lives under `pvr.coax/`, which `build_addon`
-    expects. The workflow runs `make package-addons` after the build
-    and uploads `pvr.coax/build/build/zips/*/*.zip` as an artifact.
-    Verified green for Omega/Piers x GCC/Clang on 2026-12-20
-    (run 50698188649). Non-Linux builds remain unverified.
-3. **`release.yml` is NOT a packaging workflow.** It is
-   `workflow_dispatch` only; it installs `libxml2-utils xmlstarlet`,
-   reads `version` and the news/changelog from `addon.xml.in`, and
-   creates a GitHub release tagged `<version>-<branch>`
-   (e.g. `21.0.0-Omega`) via the archived `actions/create-release@v1`.
-   It builds no zips. Real release packaging for official Kodi addons
-   happens in the `xbmc/xbmc` addon build infrastructure, not in
-   these repos.
-4. **No macOS, Windows, Android, ARM or signing job exists in either
-   reference repo's workflows.** There is no per-platform recipe to
-   copy for GH-hosted runners in-repo. Anything for
-   windows-x86_64, macos arm64+x86_64, linux-aarch64 or
-   android-aarch64 (Plan B B5 matrix) must be derived from Kodi's
-   own addon CI examples/docker images and proven on a clean machine.
+- Kodi's own add-on build (`xbmc/cmake/addons`, from the `Omega` or `Piers` branch) configures the add-on as an
+  external project and packages the zip. It passes on a fixed list of options, so ours reach the add-on another way:
+  - `COAX_KODI_TARGET` and `MACOSX_DEPLOYMENT_TARGET` as environment, on every step;
+  - the Android and vcpkg options in `BUILD_ARGS_ext`, a list the outer build appends to its own.
+- `CPU` is given to the outer build for Android: it makes the platform tag in `addon.xml` from it.
+- **libcurl on Windows and Android** comes from vcpkg and is linked into the add-on. `ci/triplets/` holds Android
+  triplets for API 21, since vcpkg's own are for API 28. On Android the add-on uses Kodi's certificate file
+  (`special://xbmc/system/certs/cacert.pem`), and hides the static libraries' symbols from Kodi's own copies.
+- **Why not Kodi's HTTP client** (`kodi::vfs::CFile`), which would need no libcurl: it repeats a failed request, the
+  sign-in included, and gives up after 20 s of silence, which is as long as coax may take for a DRM manifest.
+- The core tests run on every runner first.
 
-## What stays unverified (do not claim otherwise)
+## The zip check
 
-- All non-Linux-x86_64 builds (macOS arm64/x86_64, Windows x86_64,
-  linux aarch64, android-aarch64): no working recipe recorded yet.
-- Release-zip production for a standalone (non-Kodi-repo) addon:
-  `PACKAGE_ZIP=1` in the Linux build produced-under-cmake/addons flow
-  is the starting point; tag-triggered zip asset upload is unwritten.
-- Unsigned-load behaviour (macOS Gatekeeper/quarantine on an
-  unsigned dylib, Windows AV false positives on a self-hosted zip):
-  entirely untested until a clean-machine zip loads (Plan B B5 ⑧).
-- Whether `actions/checkout@v5` + `xbmc/xbmc@Omega` still resolves
-  at implementation time (unpinned Kodi ref; re-check then).
-- The `release.yml` `actions/create-release@v1` action is archived;
-  treat the reference file as a shape to replace, not to copy blind.
+`ci/check-zip.py` runs on every zip: the platform tag, the library `addon.xml` names, the CPU and the minimum macOS.
+On Linux, macOS and Windows it loads the library, which fails when anything it needs is missing. For Android it reads
+the libraries it needs and the symbols it exports.
+
+It does not start Kodi. A green run says the add-on builds and loads, not that it works.

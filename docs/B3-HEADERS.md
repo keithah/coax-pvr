@@ -168,7 +168,7 @@ Omega/Piers refs above are the two majors this scaffold targets):
   existence of `resources/instance-settings.xml` sets
   `m_supportsInstanceSettings`. Omega :614-617; Piers :639-642.
 
-pvr.coax settings (`server_url`/`lineup_id`/`api_token`) are
+pvr.coax settings (`server_url`/`lineup_id`/`username`/`password`) are
 per-lineup-instance settings, so the shipped file is
 `resources/instance-settings.xml` (renamed from the B0-era
 `resources/settings.xml` placeholder; pvr.hdhomerun's

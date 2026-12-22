@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Transport-injected HTTP client (Plan B, Task B1(a)) — declaration
-// skeleton only. Production CurlTransport (Kodi-provided libcurl,
-// still unverified ⚠) lives behind the adapter boundary so
-// core tests link no Kodi and no curl.
+// Client of coax's client API (/client/v1) over an injected transport, and
+// the address helpers. The curl transport lives in src/kodi/, so the core
+// tests link no Kodi and no curl.
 
 #pragma once
 
@@ -17,55 +16,63 @@
 namespace coax::core
 {
 
+using Headers = std::map<std::string, std::string>;
+
 struct HttpResponse
 {
-  int status = 0;
+  int status = 0; // 0: nothing answered
   std::string body;
+  std::string location = {}; // where a 3xx answer points; never followed
 };
 
 struct ITransport
 {
   virtual ~ITransport() = default;
-  // GET url with headers. Non-JSON bodies and HTTP errors are data
-  // for the caller (empty result + log), never exceptions out.
-  virtual HttpResponse get(const std::string& url,
-                           const std::map<std::string, std::string>& headers) = 0;
+  // HTTP errors are data for the caller, never exceptions. No redirect is
+  // followed: a header meant for coax must not reach another host.
+  virtual HttpResponse get(const std::string& url, const Headers& headers) = 0;
+  virtual HttpResponse post(const std::string& url, const std::string& body,
+                            const Headers& headers) = 0;
 };
+
+std::string strip_trailing_slashes(std::string url);
+// The Server URL setting as an address: "192.168.1.10:7780" means http.
+std::string typed_server_url(const std::string& typed);
+bool starts_with(const std::string& text, const std::string& prefix);
+
+// Points an address of coax's own (its path starts with `path`) at base, the
+// address this client reached coax on. Any other address stays as it is.
+void rewrite_to_base(std::string& url, const std::string& path, const std::string& base);
 
 class CoaxClient
 {
 public:
   explicit CoaxClient(std::string baseUrl, ITransport& transport)
-    : m_baseUrl(std::move(baseUrl)), m_transport(transport)
+    : m_baseUrl(strip_trailing_slashes(std::move(baseUrl))), m_transport(transport)
   {
   }
 
-  // GET {base}/pvr/v1/lineups (Plan A §A1).
+  // GET /client/v1/server: coax's version, or "". Give this client the plain
+  // transport: the request goes out before any sign-in and carries no token.
+  std::string server_version();
+
+  // GET /client/v1/lineups
   std::vector<LineupDesc> lineups();
 
-  // GET {base}/pvr/v1/lineups/{lineupId}/channels (Plan A §A1).
-  // First-fetch 404 (bad lineup_id) -> empty + error log in adapter.
+  // GET /client/v1/lineups/{id}/channels, stream addresses pointed at base.
   std::vector<ChannelDesc> channels(const std::string& lineupId);
 
-  // GET {base}/pvr/v1/lineups/{lineupId}/epg?channel=&start=&end=
+  // GET /client/v1/lineups/{id}/epg?channel=&start=&end=
   std::vector<EpgDesc> epg(const std::string& lineupId, std::uint32_t channelUid,
                            std::int64_t startEpoch, std::int64_t endEpoch);
 
-  // GET {base}/pvr/v1/capabilities
-  Capabilities capabilities();
-
-  // Diagnostics from the most recent call only (reset at the start of
-  // every call above), returned BY VALUE as a snapshot copy. Empty on
-  // a clean fetch; HTTP errors, transport exceptions and
-  // malformed/wrong-shaped bodies each add a note.
-  // THREADING: CoaxClient is NOT thread-safe — the adapter must
-  // serialize calls (no concurrent lineups/channels/epg fetches on
-  // one client). The by-value snapshot stays valid after later
-  // calls, but its contents describe only the call it followed.
+  // Diagnostics of the most recent call only, by value. HTTP errors,
+  // transport exceptions and malformed bodies each add a note and set
+  // `failed`. Not thread-safe: the adapter serializes calls.
   ParseDiagnostics diagnostics() const { return m_diagnostics; }
 
 private:
-  std::string m_baseUrl; // settings server_url, no trailing '/pvr/v1'
+  std::string m_baseUrl;
   ITransport& m_transport;
   ParseDiagnostics m_diagnostics;
 };

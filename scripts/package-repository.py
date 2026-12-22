@@ -6,7 +6,7 @@ same shape as keithah/kodi and chorus3's dist/kodi-repository):
 
   addons.xml                                index: repository.coax + each add-on
   addons.xml.md5                            md5 of addons.xml
-  repository.coax/repository.coax-0.1.0.zip  the repository add-on
+  repository.coax/repository.coax-0.1.1.zip  the repository add-on
   repo.zip                                  copy of the repository add-on zip
                                             ("Install from zip file")
   <addon id>/<addon id>-<version>.zip       the built add-on zips
@@ -35,8 +35,8 @@ from pathlib import Path
 
 REPOSITORY_ID = "repository.coax"
 REPOSITORY_NAME = "Coax Add-ons"
-REPOSITORY_VERSION = "0.1.0"
-REPOSITORY_PROVIDER = "Keith A. H."
+REPOSITORY_VERSION = "0.1.1"
+REPOSITORY_PROVIDER = "keithah"
 RAW_REPOSITORY_BASE_URL = "https://raw.githubusercontent.com/keithah/coax-pvr/main"
 GITHUB_REPOSITORY_URL = "https://github.com/keithah/coax-pvr"
 REPOSITORY_ICON = "pvr.coax/icon.png"
@@ -78,7 +78,7 @@ def render_repository_addon_xml() -> str:
 
 
 def render_repository_changelog() -> str:
-    return f"{REPOSITORY_VERSION}\n- Initial Coax Kodi add-on repository with Coax PVR.\n"
+    return f"{REPOSITORY_VERSION}\n- Provider name.\n\n0.1.0\n- Initial Coax Kodi add-on repository with Coax PVR.\n"
 
 
 def render_addons_xml(addon_xmls: list[str]) -> str:
@@ -182,6 +182,12 @@ def package_repository(root: Path, addon_zip_paths: list[Path]) -> list[str]:
         seen[addon_id] = str(zip_path)
         target = root / addon_id / f"{key}.zip"
         target.parent.mkdir(parents=True, exist_ok=True)
+        # Kodi updates an add-on only when its version goes up: a changed zip under an old version reaches nobody.
+        if target.is_file() and target.read_bytes() != zip_path.read_bytes():
+            raise PackagingError(
+                f"{target.relative_to(root).as_posix()} is already published and {zip_path} differs from it; "
+                f"bump the version in {addon_id}/addon.xml.in and build again"
+            )
         target.write_bytes(zip_path.read_bytes())
         addon_xmls.append(addon_xml)
         lines.append(f"[repository] copied {target.relative_to(root).as_posix()}")

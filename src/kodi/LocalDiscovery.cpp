@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "LocalDiscovery.h"
 
+#include "core/CoaxClient.h"
 #include "core/Mdns.h"
 
 #include <kodi/AddonBase.h>
@@ -42,13 +43,6 @@ void socketInitOnce()
     WSAStartup(MAKEWORD(2, 2), &data);
   });
 #endif
-}
-
-std::string strip_slash(std::string url)
-{
-  while (!url.empty() && url.back() == '/')
-    url.pop_back();
-  return url;
 }
 
 } // namespace
@@ -107,7 +101,7 @@ std::string discoverCoaxUrl(int timeoutMs)
       {
         ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: found coax by mDNS: %s", urls.front().c_str());
         close_socket(sock);
-        return strip_slash(urls.front());
+        return core::strip_trailing_slashes(urls.front());
       }
     }
     close_socket(sock);
