@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <addons>
-<addon id="repository.coax" name="Coax Add-ons" version="0.1.0" provider-name="keithah">
+<addon id="repository.coax" name="Coax Add-ons" version="0.1.1" provider-name="keithah">
   <requires>
     <import addon="xbmc.addon" version="12.0.0" />
   </requires>
