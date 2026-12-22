@@ -154,6 +154,7 @@ private:
   std::time_t m_deadUntil{0};
   std::time_t m_channelsChecked{0};   // last channel fetch tried
   bool m_reloadOwed{false};           // m_channels is not what Kodi was given last
+  bool m_guideOwed{false};            // the server changed: Kodi has to ask for the new one's guide
   std::string m_channelsBase;         // the base m_channels' coax stream URLs point at
   std::string m_lineupLogged;         // "using lineup" is logged when it changes, not per call
   // The base in use came from mDNS discovery, not from the setting: it is forgotten when it stops answering.

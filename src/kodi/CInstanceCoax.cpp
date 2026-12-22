@@ -7,9 +7,8 @@
 //    not thread-safe) and its diagnostics() snapshot is consumed
 //    (logged) immediately after the call — never discarded.
 //  * No exception crosses the Kodi ABI boundary: every override
-//    body is wrapped in try/catch(...). HTTP errors and malformed
-//    bodies are empty results plus a Kodi log line (the core
-//    already converts them to empty + diagnostic notes).
+//    body is wrapped in try/catch(...). A failed fetch is an error
+//    plus a Kodi log line, never an empty result.
 //  * Recordings/timers/stream-handling are NOT stubbed: their
 //    CInstancePVRClient defaults return PVR_ERROR_NOT_IMPLEMENTED,
 //    which is correct while the matching capabilities stay off.
@@ -153,9 +152,7 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     if (server)
     {
       m_discoveredUrl.clear();
-      // The same uid is another channel there, and Kodi would keep the guide it has until its next guide update.
-      for (const core::ChannelDesc& channel : m_channels)
-        TriggerEpgUpdate(channel.uid); // only queues a request in Kodi
+      m_guideOwed = true;
       // The other server's channels: the same uid is another channel here, and a failed fetch keeps the list it had.
       m_channels.clear();
       m_channelsBase.clear();
@@ -469,6 +466,12 @@ PVR_ERROR CInstanceCoax::GetChannels(bool radio, ::kodi::addon::PVRChannelsResul
           channel.SetIconPath(ch.logo);
         results.Add(channel);
       }
+      // The same uid is another channel on another server, and Kodi would keep the guide it has until its next guide
+      // update.
+      if (m_guideOwed)
+        for (const auto& ch : m_channels)
+          TriggerEpgUpdate(ch.uid); // only queues a request in Kodi
+      m_guideOwed = false;
     }
     return PVR_ERROR_NO_ERROR;
   }
