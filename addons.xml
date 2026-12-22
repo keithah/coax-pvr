@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addons>
+<addon id="repository.coax" name="Coax Add-ons" version="0.1.0" provider-name="Keith A. H.">
+  <requires>
+    <import addon="xbmc.addon" version="12.0.0" />
+  </requires>
+  <extension point="xbmc.addon.repository" name="Coax Add-ons">
+    <dir>
+      <info compressed="false">https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml</info>
+      <checksum>https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml.md5</checksum>
+      <datadir zip="true">https://raw.githubusercontent.com/keithah/coax-pvr/main/</datadir>
+      <hashes>false</hashes>
+    </dir>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Coax Kodi add-on repository.</summary>
+    <description lang="en_GB">Install and update Coax PVR for Kodi.</description>
+    <license>GPL-2.0-or-later</license>
+    <source>https://github.com/keithah/coax-pvr</source>
+    <platform>all</platform>
+  </extension>
+</addon>
+<!--
+  pvr.coax — scaffold template (Plan B, Task B0).
+
+  Version placeholder per Kodi major (Plan B B0: version="<kodimajor>.0.0"):
+    Omega branch : 21.0.0   — PVR API 8.2.0 (B0-verified in versions.h)
+    Piers branch : <kodimajor>.0.0 at branch-creation time
+                   PVR API 9.2.0 (B0-verified in versions.h)
+  Reference check 2026-12-14: kodi-pvr/pvr.iptvsimple Omega = 21.11.0,
+  kodi-pvr/pvr.hdhomerun Q = 23.0.0 — so do NOT hard-code a Piers major
+  number from memory; set it from the Kodi branch being built against.
+
+  The configuration-gating attribute is deliberately ABSENT on the
+  kodi.pvrclient extension (iptvsimple multi-instance pattern,
+  Plan B B0/B5). hdhomerun's false-valued form of that attribute is
+  single-instance only and must not be copied here.
+-->
+<addon
+  id="pvr.coax"
+  version="21.0.0"
+  name="Coax PVR Client"
+  provider-name="Keith Harrison">
+  <requires>
+<import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
+<import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
+    <!-- inputstream.adaptive: required for clear-HLS and DRM-direct.
+         minversion is per-branch (reference: Omega iptvsimple 21.0.0;
+         Q/master iptvsimple 22.0.0) — set it when the Omega/Piers
+         branches are cut; do not guess it here. -->
+    <import addon="inputstream.adaptive"/>
+  </requires>
+  <extension
+    point="kodi.pvrclient"
+    library_osx="pvr.coax.21.0.0.dylib"/>
+  <extension point="xbmc.addon.metadata">
+    <platform>osx-arm64</platform>
+    <license>GPL-2.0-or-later</license>
+    <source>https://github.com/keithah/coax-pvr</source>
+    <assets>
+      <icon>icon.png</icon>
+    </assets>
+    <summary lang="en_GB">Coax PVR client (live TV, EPG and channel groups from a coax server).</summary>
+    <description lang="en_GB">Live TV, EPG and channel groups from a coax server's /pvr/v1 API. One addon instance per coax lineup. Kodi plays the streams: MPEG-TS through coax, clear HLS through inputstream.adaptive, and — when coax emits a drm{} block — provider DRM manifests directly through inputstream.adaptive (see README: accounting tradeoff).</description>
+  </extension>
+</addon>
+</addons>

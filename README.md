@@ -16,12 +16,25 @@ One add-on instance connects to one coax lineup. You can run one instance, or on
 
 ## Install
 
-1. Download the Coax PVR zip that matches your Kodi version.
-2. In Kodi, open **Settings > Add-ons > Install from zip file**.
-3. Pick the zip file and wait for the add-on to install.
+Coax PVR installs from the Coax add-on repository, served from this repo:
+
+- Repository zip (download this one): https://raw.githubusercontent.com/keithah/coax-pvr/main/repo.zip
+- Repository index: https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml
+  (checksum: https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml.md5)
+
+1. Download `repo.zip` on the Kodi device.
+2. In Kodi, open **Settings > Add-ons > Install from zip file** and pick `repo.zip`.
+   Kodi installs the **Coax Add-ons** repository.
+3. Open **Settings > Add-ons > Install from repository > Coax Add-ons > PVR clients > Coax PVR** and
+   install it.
 4. Open **Settings > Add-ons > My add-ons > PVR clients > Coax PVR** and turn it on.
    If Kodi asks to enable the PVR client or restart, say yes.
 5. Open **Configure** on Coax PVR and fill in the settings below.
+
+The repository carries the macOS Apple silicon (arm64) build for Kodi Piers (PVR API 9.x),
+`pvr.coax/pvr.coax-21.0.0.zip`. The Kodi Omega (PVR API 8.x) build and the other platforms are not
+in the repository yet; for those, install the zip from a CI build by hand with **Install from zip
+file**.
 
 The add-on is a PVR client, so after it starts Kodi shows its channels in **TV > Channels** and its guide in
 **TV > Guide**.
@@ -125,5 +138,15 @@ URL and keep the normal hub behavior.
 The add-on has a Kodi-independent core (`src/core/`) with unit tests, and a thin Kodi adapter (`src/kodi/`).
 Linux builds run in `.github/workflows/build.yml` and run the core tests first. The build recipe is in
 `docs/CI-RECIPES.md`, and the manual test checklist is in `docs/integration-checklist.md`.
+
+The repository payload (`addons.xml`, `addons.xml.md5`, `repo.zip`, `repository.coax/` and the
+`<addon id>/` zip) is rebuilt by `scripts/package-repository.py` from the zips `make package-addons`
+writes under `build/build/zips/*/*.zip`:
+
+```sh
+python3 scripts/package-repository.py
+```
+
+Pass the zip path to a different build with `python3 scripts/package-repository.py <zip>`.
 
 Licensed GPL-2.0-or-later (see `LICENSE`).
