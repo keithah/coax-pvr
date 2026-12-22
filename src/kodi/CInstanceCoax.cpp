@@ -629,16 +629,21 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
     if (!resolveConnectionLocked(base, lineup))
       return PVR_ERROR_SERVER_ERROR;
     // coax refuses a window over 14 days (HTTP 400); Kodi's past + future guide days can add up to more.
-    const std::int64_t from = static_cast<std::int64_t>(start);
-    const std::int64_t to = std::min(static_cast<std::int64_t>(end), from + 14 * 86400);
+    constexpr std::int64_t kWindow = 14 * 86400;
     core::CoaxClient client(base, m_session);
-    const std::vector<core::EpgDesc> entries =
-        client.epg(lineup, static_cast<std::uint32_t>(channelUid), from, to);
-    const core::ParseDiagnostics diag = client.diagnostics();
-    logDiagnostics(diag, "epg");
-    noteFetchLocked(diag);
-    if (diag.failed)
-      return PVR_ERROR_SERVER_ERROR;   // not "no programs": Kodi asks again later
+    std::vector<core::EpgDesc> entries;
+    for (std::int64_t from = start; from < end; from += kWindow)
+    {
+      const std::vector<core::EpgDesc> part =
+          client.epg(lineup, static_cast<std::uint32_t>(channelUid), from,
+                     std::min<std::int64_t>(end, from + kWindow));
+      const core::ParseDiagnostics diag = client.diagnostics();
+      logDiagnostics(diag, "epg");
+      noteFetchLocked(diag);
+      if (diag.failed)
+        return PVR_ERROR_SERVER_ERROR;   // not "no programs": Kodi asks again later
+      entries.insert(entries.end(), part.begin(), part.end());
+    }
 
     unsigned int skippedZeroUid = 0;
     for (const auto& entry : entries)
