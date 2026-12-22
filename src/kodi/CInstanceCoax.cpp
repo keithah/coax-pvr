@@ -31,8 +31,7 @@ CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
   try
   {
     // Defaults mirror resources/instance-settings.xml; the setting values
-    // (when the instance carries any) win. api_token is deliberately
-    // not read: reserved and unused in v1 (sent nowhere).
+    // (when the instance carries any) win.
     m_serverUrl = GetInstanceSettingString("server_url", m_serverUrl);
     m_lineupId = GetInstanceSettingString("lineup_id", m_lineupId);
     m_username = GetInstanceSettingString("username", m_username);
@@ -58,6 +57,8 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
       m_discoveredUrl.clear();
       m_loginBase.clear();
       m_loginRetry = 0;
+      m_loginRefused = false;
+      m_deadUntil = 0;
       m_discoveryRetry = 0;
       m_transport.clearSession();
       m_cacheValid = false;
@@ -76,6 +77,8 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
       m_username = settingValue.GetString();
       m_loginBase.clear();
       m_loginRetry = 0;
+      m_loginRefused = false;
+      m_deadUntil = 0;
       m_transport.clearSession();
       m_cacheValid = false;
       return ADDON_STATUS_OK;
@@ -85,14 +88,10 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
       m_password = settingValue.GetString();
       m_loginBase.clear();
       m_loginRetry = 0;
+      m_loginRefused = false;
+      m_deadUntil = 0;
       m_transport.clearSession();
       m_cacheValid = false;
-      return ADDON_STATUS_OK;
-    }
-    if (settingName == "api_token")
-    {
-      // Reserved, unused in v1: accept the setting, store nothing,
-      // send it nowhere.
       return ADDON_STATUS_OK;
     }
     return ADDON_STATUS_UNKNOWN;
@@ -174,22 +173,34 @@ void CInstanceCoax::logDiagnostics(const core::ParseDiagnostics& diag, const cha
 bool CInstanceCoax::loginLocked(const std::string& base)
 {
   const std::time_t now = std::time(nullptr);
-  if (m_loginRetry != 0 && now < m_loginRetry)
+  if (m_loginRefused || (m_loginRetry != 0 && now < m_loginRetry))
     return false;
-  if (m_transport.login(base, m_username, m_password))
+  const int status = m_transport.login(base, m_username, m_password);
+  if (status >= 200 && status < 300)
   {
     m_loginBase = base;
     m_loginRetry = 0;
     return true;
   }
   m_loginBase.clear();
-  m_loginRetry = now + 30;   // one attempt per 30 s while sign-in fails
+  if (status == 401 || status == 403)
+  {
+    // Wrong name or password, or no accounts yet: asking again cannot work, and every try counts toward coax's
+    // lockout of this address.
+    m_loginRefused = true;
+    ::kodi::Log(ADDON_LOG_ERROR,
+                "pvr.coax: coax refused the sign-in (HTTP %d); not trying again until the URL, username or "
+                "password is changed",
+                status);
+  }
+  else
+    m_loginRetry = now + (status == 429 ? 900 : 30);   // 429: locked out for 15 minutes; else one try per 30 s
   return false;
 }
 
 // A request answered 401 says the kept session is gone; ask for a new one once. The account credentials only ever go
 // to the server the user configured: a base found by mDNS is answered by whoever wins the race on the LAN, and coax
-// lets a LAN client in without a sign-in anyway. The 30 s backoff of a failed sign-in stays (a wrong password is not
+// lets a LAN client in without a sign-in anyway. The backoff of a failed sign-in stays (a wrong password is not
 // tried on every poll), and a session that worked a moment ago has a zero deadline, so it is renewed at once.
 bool CInstanceCoax::renewSessionLocked(const std::string& base)
 {
@@ -200,27 +211,33 @@ bool CInstanceCoax::renewSessionLocked(const std::string& base)
   return loginLocked(base);
 }
 
-// A discovered address that stopped answering (a new DHCP lease) is forgotten, and looked for again after 30 s.
-// The address from the setting is the user's and is never dropped; a fetch that answered cleanly changes nothing.
-void CInstanceCoax::dropDeadDiscoveryLocked(bool fetchOk)
+// After every request: only "nothing answered" (no HTTP status at all) says the server is gone. An HTTP error or a
+// note about one field came from a live server and changes nothing here. A dead server fails every call at once for
+// 30 s, and a discovered address (a new DHCP lease) is forgotten and looked for again; the address from the setting
+// is the user's and is never dropped.
+void CInstanceCoax::noteFetchLocked(const core::ParseDiagnostics& diag)
 {
-  if (fetchOk || !m_baseFromDiscovery)
+  if (!hasHttpStatusNote(diag, "0") &&
+      std::find(diag.notes.begin(), diag.notes.end(), "transport_exception") == diag.notes.end())
+    return;
+  m_deadUntil = std::time(nullptr) + 30;
+  if (!m_baseFromDiscovery)
     return;
   m_discoveredUrl.clear();
-  m_discoveryRetry = std::time(nullptr) + 30;
+  m_discoveryRetry = m_deadUntil;
   m_baseFromDiscovery = false;
 }
 
 bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& lineup)
 {
-  base = m_serverUrl;
-  while (!base.empty() && base.back() == '/')
-    base.pop_back();
+  const std::time_t now = std::time(nullptr);
+  if (now < m_deadUntil)
+    return false;
+  base = core::strip_trailing_slashes(m_serverUrl);
   m_baseFromDiscovery = false;
   if (base.empty())
   {
     m_baseFromDiscovery = true;
-    const std::time_t now = std::time(nullptr);
     if (!m_discoveredUrl.empty() && m_discoveryRetry == 0)
       base = m_discoveredUrl;
     else if (m_discoveryRetry == 0 || now >= m_discoveryRetry)
@@ -232,14 +249,14 @@ bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& line
         m_discoveryRetry = 0;
       }
       else
+      {
         m_discoveryRetry = now + 30;   // do not stall every poll while no coax answers
+        ::kodi::Log(ADDON_LOG_WARNING,
+                    "pvr.coax: no Coax server URL set and no local coax found by mDNS; set Server URL");
+      }
     }
     if (base.empty())
-    {
-      ::kodi::Log(ADDON_LOG_WARNING,
-                  "pvr.coax: no Coax server URL set and no local coax found by mDNS; set Server URL");
       return false;
-    }
   }
   // Credentials go only to the server the user configured, never to one an mDNS answer named.
   if (!m_baseFromDiscovery && (!m_username.empty() || !m_password.empty()) && m_loginBase != base)
@@ -263,9 +280,9 @@ bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& line
       if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
         std::tie(lineups, diag) = fetchLineups();   // the kept session expired: renew it once, then retry
       logDiagnostics(diag, "lineups");
-      dropDeadDiscoveryLocked(diag.notes.empty());
+      noteFetchLocked(diag);
       m_autoLineup.clear();
-      if (!diag.notes.empty())
+      if (diag.failed)
       {
         ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: could not read the lineup list from %s", base.c_str());
       }
@@ -285,25 +302,13 @@ bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& line
     lineup = m_autoLineup;
     if (lineup.empty())
       return false;
-    ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: using lineup '%s' on %s", lineup.c_str(), base.c_str());
+    if (m_lineupLogged != base + " " + lineup)
+    {
+      m_lineupLogged = base + " " + lineup;
+      ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: using lineup '%s' on %s", lineup.c_str(), base.c_str());
+    }
   }
   return true;
-}
-
-void CInstanceCoax::rewriteStreamLocked(core::StreamDesc& stream, const std::string& base)
-{
-  if (stream.url.empty() || base.empty())
-    return;
-  const std::size_t scheme = stream.url.find("://");
-  if (scheme == std::string::npos)
-    return;
-  const std::size_t slash = stream.url.find('/', scheme + 3);
-  if (slash == std::string::npos)
-    return;
-  const std::string path = stream.url.substr(slash);
-  if (path.compare(0, 8, "/stream/") != 0)
-    return;   // provider DRM URLs stay verbatim
-  stream.url = base + path;
 }
 
 // The cached stream entry with the session cookie that is current now, as playback properties are built from it. The
@@ -313,21 +318,22 @@ core::StreamDesc CInstanceCoax::withSessionLocked(const core::StreamDesc& stream
 {
   core::StreamDesc out = stream;
   const std::string cookie = m_transport.cookie();
-  if (!cookie.empty() && out.url.find("/stream/") != std::string::npos)
+  // Only a stream coax itself serves: a provider's manifest never sees the coax session.
+  if (!cookie.empty() && core::is_own_stream(out, m_channelsBase))
     out.headers["Cookie"] = cookie;
   return out;
 }
 
 bool CInstanceCoax::fetchChannelsLocked()
 {
+  m_channelsChecked = std::time(nullptr);
+  m_cacheValid = false;
+  // The lineup picked for an empty Lineup ID is read again with every channel list: the one picked before may have
+  // been turned off in coax since (it would answer an empty list for good).
+  m_autoLineup.clear();
   std::string base, lineup;
   if (!resolveConnectionLocked(base, lineup))
-  {
-    m_channels.clear();
-    m_streamByUid.clear();
-    m_cacheValid = false;
     return false;
-  }
   // A fresh CoaxClient per fetch: its base URL is fixed at
   // construction in core, while server_url is a mutable setting.
   core::ParseDiagnostics diag;
@@ -341,7 +347,7 @@ bool CInstanceCoax::fetchChannelsLocked()
   if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
     fetch();   // the kept session expired: renewed once, then the fetch again
   logDiagnostics(diag, "channels");
-  dropDeadDiscoveryLocked(diag.notes.empty());
+  noteFetchLocked(diag);
 
   const bool saw404 = hasHttpStatusNote(diag, "404");
   if (saw404 && !m_lineup404Logged)
@@ -357,19 +363,20 @@ bool CInstanceCoax::fetchChannelsLocked()
   if (!saw404)
     m_lineup404Logged = false;
 
+  // A failed fetch (no answer, an HTTP error, an unreadable body) keeps the list from the last good one and leaves
+  // the cache invalid, so the next ensure asks again. A note about one field of one channel is not a failure.
+  if (diag.failed)
+    return false;
+
   m_channels = std::move(channels);
   for (auto& ch : m_channels)
-    rewriteStreamLocked(ch.stream, base);
+    core::rewrite_stream_url(ch.stream, base);
+  m_channelsBase = base;
   m_streamByUid.clear();
   for (const auto& ch : m_channels)
     m_streamByUid[ch.uid] = ch.stream;
-
-  // Known-good cache <=> no diagnostics at all: any HTTP-status
-  // note (a 404 included) or parse note on a 200 (payload was not
-  // the pinned shape) leaves the cache invalid, so the next ensure
-  // retries instead of serving an empty/stale lineup forever.
-  m_cacheValid = diag.notes.empty();
-  return m_cacheValid;
+  m_cacheValid = true;
+  return true;
 }
 
 bool CInstanceCoax::ensureChannelsLocked()
@@ -398,7 +405,8 @@ PVR_ERROR CInstanceCoax::GetChannelsAmount(int& amount)
   try
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    ensureChannelsLocked();
+    if (!ensureChannelsLocked())
+      return PVR_ERROR_SERVER_ERROR;
     amount = static_cast<int>(m_channels.size());
     return PVR_ERROR_NO_ERROR;
   }
@@ -414,11 +422,11 @@ PVR_ERROR CInstanceCoax::GetChannels(bool radio, ::kodi::addon::PVRChannelsResul
   try
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    // Kodi-initiated (re)load: always fetch fresh, then serve the
-    // cache. On HTTP error the cache is empty and Kodi shows an
-    // empty channel list; PVR_ERROR_NO_ERROR with zero results is
-    // the documented shape (verify-at-connect 404 included).
-    fetchChannelsLocked();
+    // Kodi-initiated (re)load: always fetch fresh. A failed fetch is
+    // an error, never "no channels": Kodi keeps the channels it has
+    // for a client that failed, and removes them for an empty answer.
+    if (!fetchChannelsLocked())
+      return PVR_ERROR_SERVER_ERROR;
     if (!radio)
     {
       for (const auto& ch : m_channels)
@@ -454,7 +462,8 @@ PVR_ERROR CInstanceCoax::GetChannelGroupsAmount(int& amount)
   try
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    ensureChannelsLocked();
+    if (!ensureChannelsLocked())
+      return PVR_ERROR_SERVER_ERROR;
     amount = static_cast<int>(groupNamesLocked().size());
     return PVR_ERROR_NO_ERROR;
   }
@@ -471,7 +480,8 @@ PVR_ERROR CInstanceCoax::GetChannelGroups(bool radio,
   try
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    ensureChannelsLocked();
+    if (!ensureChannelsLocked())
+      return PVR_ERROR_SERVER_ERROR;
     if (!radio)
     {
       const std::vector<std::string> names = groupNamesLocked();
@@ -503,7 +513,8 @@ PVR_ERROR CInstanceCoax::GetChannelGroupMembers(
   try
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    ensureChannelsLocked();
+    if (!ensureChannelsLocked())
+      return PVR_ERROR_SERVER_ERROR;
     const std::string wanted = group.GetGroupName();
     for (const auto& ch : m_channels)
     {
@@ -586,21 +597,42 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
     std::lock_guard<std::mutex> lock(m_mutex);
     // Fresh client per call (see fetchChannelsLocked): diagnostics
     // belong to exactly this fetch and the setting URL is current.
+    // Kodi reloads channels only at its start or when asked to, and coax's list moves (game channels come and go,
+    // numbers change). Guide requests arrive on Kodi's own schedule, so they double as the check: at most one
+    // channel fetch per 5 minutes, and Kodi is asked to reload only when the list really changed.
+    if (std::time(nullptr) - m_channelsChecked > 300)
+    {
+      const std::vector<core::ChannelDesc> before = m_channels;
+      const auto same = [](const core::ChannelDesc& a, const core::ChannelDesc& b) {
+        return a.uid == b.uid && a.number == b.number && a.name == b.name && a.groups == b.groups;
+      };
+      if (fetchChannelsLocked() &&
+          !std::equal(before.begin(), before.end(), m_channels.begin(), m_channels.end(), same))
+      {
+        ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: the channel list changed in coax; asking Kodi to reload it");
+        TriggerChannelUpdate();
+        TriggerChannelGroupsUpdate();
+      }
+    }
     std::string base, lineup;
     if (!resolveConnectionLocked(base, lineup))
-      return PVR_ERROR_NO_ERROR;
+      return PVR_ERROR_SERVER_ERROR;
+    // coax refuses a window over 14 days (HTTP 400); Kodi's past + future guide days can add up to more.
+    const std::int64_t from = static_cast<std::int64_t>(start);
+    const std::int64_t to = std::min(static_cast<std::int64_t>(end), from + 14 * 86400);
     const auto fetch = [&]() {
       core::CoaxClient client(base, m_transport);
-      std::vector<core::EpgDesc> got = client.epg(
-          lineup, static_cast<std::uint32_t>(channelUid),
-          static_cast<std::int64_t>(start), static_cast<std::int64_t>(end));
+      std::vector<core::EpgDesc> got =
+          client.epg(lineup, static_cast<std::uint32_t>(channelUid), from, to);
       return std::make_pair(std::move(got), client.diagnostics());
     };
     auto [entries, diag] = fetch();
     if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
       std::tie(entries, diag) = fetch();   // the kept session expired: renewed once, then the EPG again
     logDiagnostics(diag, "epg");
-    dropDeadDiscoveryLocked(diag.notes.empty());
+    noteFetchLocked(diag);
+    if (diag.failed)
+      return PVR_ERROR_SERVER_ERROR;   // not "no programs": Kodi asks again later
 
     unsigned int skippedZeroUid = 0;
     for (const auto& entry : entries)

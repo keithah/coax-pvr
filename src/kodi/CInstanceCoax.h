@@ -87,8 +87,7 @@ public:
   explicit CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance);
   ~CInstanceCoax() override = default;
 
-  // Per-instance settings (server_url / lineup_id; api_token is
-  // reserved and unused in v1 — accepted and ignored).
+  // Per-instance settings (server_url / lineup_id / username / password).
   ADDON_STATUS SetInstanceSetting(const std::string& settingName,
                                   const ::kodi::addon::CSettingValue& settingValue) override;
 
@@ -121,19 +120,19 @@ public:
 private:
   // Helpers suffixed Locked require m_mutex to be held by the caller.
   // fetchChannelsLocked refreshes m_channels + m_streamByUid from the
-  // server and returns true when the fetch produced no HTTP-status
-  // diagnostic (i.e. the cache is known-good, even if legitimately
-  // empty). It consumes the client's diagnostics() snapshot in the
-  // same call, never discarding a note.
+  // server and returns true when the fetch worked (the cache is
+  // known-good, even if legitimately empty). A failed fetch keeps the
+  // list it had, so a server hiccup never empties Kodi's channels. It
+  // consumes the client's diagnostics() snapshot in the same call,
+  // never discarding a note.
   bool fetchChannelsLocked();
   bool ensureChannelsLocked();
   // Auto-discovery / remote sign-in helpers (m_mutex held).
   bool resolveConnectionLocked(std::string& base, std::string& lineup);
   bool loginLocked(const std::string& base);
   bool renewSessionLocked(const std::string& base);
-  void rewriteStreamLocked(core::StreamDesc& stream, const std::string& base);
   core::StreamDesc withSessionLocked(const core::StreamDesc& stream);
-  void dropDeadDiscoveryLocked(bool fetchOk);
+  void noteFetchLocked(const core::ParseDiagnostics& diag);
   void logDiagnostics(const core::ParseDiagnostics& diag, const char* what);
   static bool hasHttpStatusNote(const core::ParseDiagnostics& diag, const char* status);
   std::vector<std::string> groupNamesLocked() const;
@@ -150,6 +149,15 @@ private:
   std::string m_loginBase;
   std::time_t m_discoveryRetry{0};
   std::time_t m_loginRetry{0};
+  // coax refused the account (HTTP 401/403): not tried again until the URL, username or password changes, so a wrong
+  // password cannot keep this address locked out of coax (10 failed sign-ins in 15 minutes).
+  bool m_loginRefused{false};
+  // Nothing answered the last request: every call fails at once until this time instead of waiting out a timeout
+  // each (Kodi asks for the guide once per channel, under the same lock playback needs).
+  std::time_t m_deadUntil{0};
+  std::time_t m_channelsChecked{0};   // last channel fetch tried
+  std::string m_channelsBase;         // the base m_channels' coax stream URLs point at
+  std::string m_lineupLogged;         // "using lineup" is logged when it changes, not per call
   // The base in use came from mDNS discovery, not from the setting: it never receives the account credentials, and
   // it is forgotten when it stops answering.
   bool m_baseFromDiscovery{false};

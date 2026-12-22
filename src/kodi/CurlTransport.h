@@ -5,13 +5,13 @@
 // exposes NO curl headers to addons (verified 2026-12-14 against the
 // xbmc Omega/Piers kodi-dev-kit trees: kodi/tools/ has StringUtils,
 // Timer, Thread, EndTime, DllHelper only — no curl). CMake links it
-// with find_package(CURL REQUIRED); CI must prove that resolves in
-// the cmake/addons flow (see docs/B3-HEADERS.md; fallback if it does
-// not: pvr.iptvsimple's Kodi-VFS transport, kodi::vfs::CFile).
+// with find_package(CURL REQUIRED) (see docs/B3-HEADERS.md).
 
 #pragma once
 
 #include "core/CoaxClient.h"
+
+#include <curl/curl.h>
 
 #include <map>
 #include <mutex>
@@ -24,7 +24,7 @@ class CurlTransport : public core::ITransport
 {
 public:
   CurlTransport() = default;
-  ~CurlTransport() override = default;
+  ~CurlTransport() override;
   CurlTransport(const CurlTransport&) = delete;
   CurlTransport& operator=(const CurlTransport&) = delete;
 
@@ -37,9 +37,10 @@ public:
 
   // Sign in to a remote coax (Cloudflare Tunnel): POST /api/auth/login
   // with name and password, keep the coax_session cookie for later
-  // GETs. Returns true on success; never logs the password.
-  bool login(const std::string& baseUrl, const std::string& username,
-             const std::string& password);
+  // GETs. Returns the HTTP status: 2xx means signed in (the cookie is
+  // kept), 0 that nothing answered. Never logs the password.
+  int login(const std::string& baseUrl, const std::string& username,
+            const std::string& password);
 
   // The cookie pair to add to stream requests ("coax_session=..."),
   // or "" when not signed in.
@@ -52,6 +53,10 @@ private:
   // any future caller that skips the adapter lock.
   mutable std::mutex m_mutex;
   std::string m_cookie;
+  // One handle for every request, so the connection (and its TLS session)
+  // to coax is reused. Made on first use; m_mutex held.
+  CURL* m_curl = nullptr;
+  CURL* handleLocked();
 };
 
 } // namespace coax::kodi
