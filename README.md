@@ -32,8 +32,11 @@ Coax PVR installs from the Coax add-on repository, served from this repo:
 5. Open **Configure** on Coax PVR and fill in the settings below.
 
 The first version is 0.0.1. The repository is meant for the macOS Apple silicon (arm64) build for Kodi Piers
-(PVR API 9.x), `pvr.coax/pvr.coax-0.0.1.zip`. For Kodi Omega (PVR API 8.x) and the other platforms, install the zip
-from a CI build by hand with **Install from zip file**.
+(PVR API 9.x), `pvr.coax/pvr.coax-0.0.1.zip`. For Kodi Omega (PVR API 8.x) and the other platforms (Linux, Windows,
+Android, Intel Macs), install the zip from a CI build by hand: open the newest *Build* run under this repo's
+**Actions** tab, download the artifact named after your Kodi version and platform (a GitHub sign-in is needed), unpack
+it once, and use **Install from zip file** on the `pvr.coax-<version>.zip` inside. Most Android TV boxes and sticks
+need `android-armv7` or `android-aarch64`, whichever matches the Kodi you installed.
 
 The add-on is a PVR client, so after it starts Kodi shows its channels in **TV > Channels** and its guide in
 **TV > Guide**.
@@ -151,8 +154,8 @@ the first cannot be started. Once playback has started, or when the source refus
 ## Build and development
 
 The add-on has a Kodi-independent core (`src/core/`) with unit tests, and a thin Kodi adapter (`src/kodi/`).
-Linux builds run in `.github/workflows/build.yml` and run the core tests first. The build recipe is in
-`docs/CI-RECIPES.md`, and the manual test checklist is in `docs/integration-checklist.md`.
+`.github/workflows/build.yml` runs the core tests and builds a zip for Linux, macOS, Windows and Android, for both
+Kodi versions. `docs/CI-RECIPES.md` explains it, and the manual test checklist is in `docs/integration-checklist.md`.
 
 The repository payload (`addons.xml`, `addons.xml.md5`, `repo.zip`, `repository.coax/` and the
 `<addon id>/` zip) is rebuilt by `scripts/package-repository.py` from the zips `make package-addons`

@@ -6,6 +6,9 @@
 
 #include <curl/curl.h>
 #include <kodi/AddonBase.h>
+#ifdef __ANDROID__
+#include <kodi/Filesystem.h>
+#endif
 
 #include <memory>
 #include <mutex>
@@ -128,6 +131,12 @@ core::HttpResponse CurlTransport::request(const std::string& url, const std::str
     // coax asks the source for a DRM manifest itself and gives that 20 s.
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+#ifdef __ANDROID__
+    // The libcurl built into the Android add-on knows no certificate store: use Kodi's.
+    static const std::string certificates =
+        ::kodi::vfs::TranslateSpecialProtocol("special://xbmc/system/certs/cacert.pem");
+    curl_easy_setopt(curl, CURLOPT_CAINFO, certificates.c_str());
+#endif
     if (post != nullptr)
     {
       curl_easy_setopt(curl, CURLOPT_POST, 1L);

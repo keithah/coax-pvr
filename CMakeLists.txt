@@ -104,4 +104,9 @@ set(PVRCOAX_HEADERS src/kodi/CInstanceCoax.h
 # file's header; settings.xml would be the global scope).
 build_addon(pvr.coax PVRCOAX DEPLIBS)
 
+if(ANDROID)
+  # Keep the static libcurl and OpenSSL private: Kodi loads its own copies.
+  target_link_options(pvr.coax PRIVATE -Wl,--exclude-libs,ALL)
+endif()
+
 include(CPack)
