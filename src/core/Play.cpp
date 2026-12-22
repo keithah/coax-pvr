@@ -93,10 +93,13 @@ std::string base64_encode(const std::string& bytes)
 TranslatedStream play(const ChannelDesc& channel, const std::string& base, Session& session,
                       const Player& player)
 {
-  std::vector<StreamDesc> streams = channel.streams; // coax's order: best first
+  std::vector<StreamDesc> streams = channel.streams; // coax's order
   if (!player.widevine)
     std::stable_partition(streams.begin(), streams.end(),
                           [](const StreamDesc& s) { return s.drm.type != "widevine"; });
+  // A clear stream always goes first: DRM only when there is nothing else.
+  std::stable_partition(streams.begin(), streams.end(),
+                        [](const StreamDesc& s) { return !s.encrypted; });
   std::vector<std::string> passed;
   for (StreamDesc& s : streams)
   {

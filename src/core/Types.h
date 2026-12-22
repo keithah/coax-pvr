@@ -54,7 +54,7 @@ struct ChannelDesc
   std::string name;
   std::string logo;
   std::vector<std::string> groups;
-  std::vector<StreamDesc> streams; // best first; empty: the channel cannot be played
+  std::vector<StreamDesc> streams; // coax's order (a clear one is played first); empty: the channel cannot be played
 };
 
 struct EpgDesc

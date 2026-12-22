@@ -638,20 +638,21 @@ void test_play_widevine()
   dash.streams[0].kind = StreamKind::Dash;
   CHECK_STR(prop_or(play(dash, kBase, d.session, kPiers), "mimetype"), "application/dash+xml");
 
-  // What fails before the play moves on to the next stream.
+  // A clear stream wins, wherever coax lists it: DRM only when there is nothing else.
   ChannelDesc both = channel;
   both.streams.push_back(fixture_channel("channel-ts.json").streams.at(0));
   both.uid = 1;
   t.answers["GET " + kBase + "/client/v1/channels/1/media-token"] = {200, fixture("media-token.json")};
-  CHECK_STR(prop_or(play(both, kBase, d.session, kOmega), "streamurl"), kSource);
+  CHECK_STR(prop_or(play(both, kBase, d.session, kOmega), "mimetype"), "video/mp2t");
+  // What stops an encrypted stream before it plays.
   for (const HttpResponse& bad :
        {HttpResponse{404, "{}"}, HttpResponse{502, "{}"}, HttpResponse{0, ""},
         HttpResponse{200, "#EXTM3U"}, HttpResponse{302, "", "file:///etc/x"},
         HttpResponse{302, "", "https://cdn.example/" + std::string(1100, 'u')}})
   {
     t.answers[manifest] = bad;
-    const TranslatedStream next = play(both, kBase, d.session, kOmega);
-    CHECK_STR(prop_or(next, "mimetype"), "video/mp2t");
+    const TranslatedStream next = play(channel, kBase, d.session, kOmega);
+    CHECK(next.properties.empty());
     CHECK(next.diagnostics.size() == 1);
     CHECK(!has_note(next.diagnostics, "cdn.example"));
   }

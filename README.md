@@ -107,11 +107,11 @@ If two lineups are turned on and Lineup ID is empty, the add-on uses the first t
 Some channels are encrypted by their source (Widevine on most platforms, FairPlay on Apple devices). Kodi plays them
 straight from the source, and coax passes on the address and the keys, so it works away from home too. These plays do
 not go through coax's own streaming: failover and stream limits do not apply, and coax's Status page shows them as
-*direct (DRM)*. If coax also has an unencrypted stream of the channel, the add-on uses it when the encrypted one
-cannot be started. Once playback has started, or when the source refuses the key, Kodi does not switch by itself.
+*direct (DRM)*. If coax has an unencrypted stream of the channel, the add-on always plays that one: an encrypted
+stream is used only when there is nothing else. Once playback has started, or when the source refuses the key, Kodi
+does not switch by itself.
 
-- **Widevine** needs the Widevine library that inputstream.adaptive uses. If it is not installed, the add-on tries an
-  unencrypted stream first.
+- **Widevine** needs the Widevine library that inputstream.adaptive uses.
 - **FairPlay** needs Kodi Piers on an Apple device, in a build with FairPlay support.
 
 ## Troubleshooting
