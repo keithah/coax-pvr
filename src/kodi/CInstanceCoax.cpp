@@ -16,14 +16,60 @@
 
 #include "CInstanceCoax.h"
 
+#include <kodi/Filesystem.h>
+#include <kodi/General.h>
+#include <kodi/Network.h>
+
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <ctime>
 #include <string>
-#include <tuple>
 #include <utility>
 
 namespace coax::kodi
 {
+namespace
+{
+
+core::Player playerOfThisKodi()
+{
+  core::Player player;
+  player.target = kCoaxTarget;
+#if defined(__APPLE__)
+  player.fairplay = kCoaxTarget == core::Target::Piers;
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  player.widevine = false;
+#elif !defined(__ANDROID__) // Android has its own
+#if defined(_WIN32)
+  const char* const library = "widevinecdm.dll";
+#elif defined(__APPLE__)
+  const char* const library = "libwidevinecdm.dylib";
+#else
+  const char* const library = "libwidevinecdm.so";
+#endif
+  // Where inputstream.adaptive looks unless its own setting says otherwise.
+  player.widevine = ::kodi::vfs::FileExists(std::string("special://home/cdm/") + library);
+#endif
+  return player;
+}
+
+std::string readFile(const std::string& path)
+{
+  std::string out;
+  ::kodi::vfs::CFile file;
+  if (!::kodi::vfs::FileExists(path) || !file.OpenFile(path))
+    return out;
+  char buffer[1024];
+  for (ssize_t got = 0; (got = file.Read(buffer, sizeof(buffer))) > 0 && out.size() < 65536;)
+    out.append(buffer, static_cast<size_t>(got));
+  return out;
+}
+
+} // namespace
 
 CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
   : CInstancePVRClient(instance)
@@ -36,6 +82,34 @@ CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
     m_lineupId = GetInstanceSettingString("lineup_id", m_lineupId);
     m_username = GetInstanceSettingString("username", m_username);
     m_password = GetInstanceSettingString("password", m_password);
+
+    // A file and not a setting: Kodi answers a saved setting by calling SetInstanceSetting, under m_mutex here.
+    const std::string folder = ::kodi::addon::GetUserPath();
+    const std::string path =
+        ::kodi::addon::GetUserPath("signin-" + std::to_string(instance.GetNumber()) + ".json");
+    m_session.deviceName = core::device_name(::kodi::network::GetHostname());
+    m_session.save = [folder, path](const core::SavedToken& saved) {
+      if (saved.token.empty())
+      {
+        if (::kodi::vfs::FileExists(path))
+          ::kodi::vfs::DeleteFile(path);
+        return;
+      }
+      ::kodi::vfs::CreateDirectory(folder);
+      const std::string body = core::saved_token_json(saved);
+      ::kodi::vfs::CFile file;
+      if (!file.OpenFileForWrite(path, true) ||
+          file.Write(body.data(), body.size()) != static_cast<ssize_t>(body.size()))
+        ::kodi::Log(ADDON_LOG_WARNING,
+                    "pvr.coax: could not store the sign-in; the next start of Kodi signs in again");
+    };
+    m_session.log = [](bool attention, const std::string& text) {
+      ::kodi::Log(attention ? ADDON_LOG_ERROR : ADDON_LOG_INFO, "pvr.coax: %s", text.c_str());
+      if (attention)
+        ::kodi::QueueNotification(QUEUE_ERROR, "Coax", text);
+    };
+    m_session.restore(core::parse_saved_token(readFile(path)));
+    m_session.configure(m_serverUrl, m_username, m_password);
   }
   catch (...)
   {
@@ -51,50 +125,33 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
   try
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (settingName == "server_url")
-    {
-      m_serverUrl = settingValue.GetString();
-      m_discoveredUrl.clear();
-      m_loginBase.clear();
-      m_loginRetry = 0;
-      m_loginRefused = false;
-      m_deadUntil = 0;
-      m_discoveryRetry = 0;
-      m_transport.clearSession();
-      m_cacheValid = false;
+    std::string* const setting = settingName == "server_url"  ? &m_serverUrl
+                                 : settingName == "lineup_id" ? &m_lineupId
+                                 : settingName == "username"  ? &m_username
+                                 : settingName == "password"  ? &m_password
+                                                              : nullptr;
+    if (setting == nullptr)
+      return ADDON_STATUS_UNKNOWN;
+    // Kodi sends every setting on every save, changed or not.
+    const std::string value = settingValue.GetString();
+    if (*setting == value)
       return ADDON_STATUS_OK;
-    }
-    if (settingName == "lineup_id")
+    *setting = value;
+    m_cacheValid = false;
+    if (setting == &m_lineupId)
     {
-      m_lineupId = settingValue.GetString();
       m_autoLineup.clear();
-      m_cacheValid = false;
       m_lineup404Logged = false;
       return ADDON_STATUS_OK;
     }
-    if (settingName == "username")
+    m_session.configure(m_serverUrl, m_username, m_password);
+    m_deadUntil = 0;
+    if (setting == &m_serverUrl)
     {
-      m_username = settingValue.GetString();
-      m_loginBase.clear();
-      m_loginRetry = 0;
-      m_loginRefused = false;
-      m_deadUntil = 0;
-      m_transport.clearSession();
-      m_cacheValid = false;
-      return ADDON_STATUS_OK;
+      m_discoveredUrl.clear();
+      m_discoveryRetry = 0;
     }
-    if (settingName == "password")
-    {
-      m_password = settingValue.GetString();
-      m_loginBase.clear();
-      m_loginRetry = 0;
-      m_loginRefused = false;
-      m_deadUntil = 0;
-      m_transport.clearSession();
-      m_cacheValid = false;
-      return ADDON_STATUS_OK;
-    }
-    return ADDON_STATUS_UNKNOWN;
+    return ADDON_STATUS_OK;
   }
   catch (...)
   {
@@ -110,10 +167,7 @@ PVR_ERROR CInstanceCoax::GetCapabilities(::kodi::addon::PVRCapabilities& capabil
   {
     // TV + EPG + channel groups ONLY (Plan B B3/v1). Every other
     // capability stays at its default (off); recordings/timers need
-    // no stubs for that. The server's /capabilities payload is not
-    // consulted here: TV/EPG/groups are unconditional in v1, and
-    // DRM handling is per-channel data (translator), not a
-    // capability gate.
+    // no stubs for that.
     capabilities.SetSupportsTV(true);
     capabilities.SetSupportsEPG(true);
     capabilities.SetSupportsChannelGroups(true);
@@ -144,10 +198,22 @@ PVR_ERROR CInstanceCoax::GetBackendVersion(std::string& version)
 {
   try
   {
-    // The /pvr/v1 capabilities payload carries no server version in
-    // v1, so this is the addon's own v1 wire version, not firmware
-    // detection. Revisit if Plan A adds a version field.
-    version = "1.0.0";
+    // Never an error: Kodi gives up on a client that has no version, and coax may only be starting.
+    version = "unknown";
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::string base;
+    // Kodi loads the channels right after this: a miss here must not make that fail without a try.
+    const std::time_t discoveryRetry = m_discoveryRetry;
+    if (!resolveBaseLocked(base))
+    {
+      m_discoveryRetry = discoveryRetry;
+      return PVR_ERROR_NO_ERROR;
+    }
+    core::CoaxClient client(base, m_transport); // not the session: this request carries no token
+    const std::string got = client.server_version();
+    logDiagnostics(client.diagnostics(), "server");
+    if (!got.empty())
+      version = got;
     return PVR_ERROR_NO_ERROR;
   }
   catch (...)
@@ -170,47 +236,6 @@ void CInstanceCoax::logDiagnostics(const core::ParseDiagnostics& diag, const cha
     ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: %s: %s", what, note.c_str());
 }
 
-bool CInstanceCoax::loginLocked(const std::string& base)
-{
-  const std::time_t now = std::time(nullptr);
-  if (m_loginRefused || (m_loginRetry != 0 && now < m_loginRetry))
-    return false;
-  const int status = m_transport.login(base, m_username, m_password);
-  if (status >= 200 && status < 300)
-  {
-    m_loginBase = base;
-    m_loginRetry = 0;
-    return true;
-  }
-  m_loginBase.clear();
-  if (status == 401 || status == 403)
-  {
-    // Wrong name or password, or no accounts yet: asking again cannot work, and every try counts toward coax's
-    // lockout of this address.
-    m_loginRefused = true;
-    ::kodi::Log(ADDON_LOG_ERROR,
-                "pvr.coax: coax refused the sign-in (HTTP %d); not trying again until the URL, username or "
-                "password is changed",
-                status);
-  }
-  else
-    m_loginRetry = now + (status == 429 ? 900 : 30);   // 429: locked out for 15 minutes; else one try per 30 s
-  return false;
-}
-
-// A request answered 401 says the kept session is gone; ask for a new one once. The account credentials only ever go
-// to the server the user configured: a base found by mDNS is answered by whoever wins the race on the LAN, and coax
-// lets a LAN client in without a sign-in anyway. The backoff of a failed sign-in stays (a wrong password is not
-// tried on every poll), and a session that worked a moment ago has a zero deadline, so it is renewed at once.
-bool CInstanceCoax::renewSessionLocked(const std::string& base)
-{
-  if (m_baseFromDiscovery || (m_username.empty() && m_password.empty()))
-    return false;
-  m_transport.clearSession();
-  m_loginBase.clear();
-  return loginLocked(base);
-}
-
 // After every request: only "nothing answered" (no HTTP status at all) says the server is gone. An HTTP error or a
 // note about one field came from a live server and changes nothing here. A dead server fails every call at once for
 // 30 s, and a discovered address (a new DHCP lease) is forgotten and looked for again; the address from the setting
@@ -228,7 +253,7 @@ void CInstanceCoax::noteFetchLocked(const core::ParseDiagnostics& diag)
   m_baseFromDiscovery = false;
 }
 
-bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& lineup)
+bool CInstanceCoax::resolveBaseLocked(std::string& base)
 {
   const std::time_t now = std::time(nullptr);
   if (now < m_deadUntil)
@@ -258,27 +283,21 @@ bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& line
     if (base.empty())
       return false;
   }
-  // Credentials go only to the server the user configured, never to one an mDNS answer named.
-  if (!m_baseFromDiscovery && (!m_username.empty() || !m_password.empty()) && m_loginBase != base)
-    loginLocked(base);
-  else if (m_username.empty() && m_password.empty() && !m_loginBase.empty())
-  {
-    m_transport.clearSession();
-    m_loginBase.clear();
-  }
+  return true;
+}
+
+bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& lineup)
+{
+  if (!resolveBaseLocked(base))
+    return false;
   lineup = m_lineupId;
   if (lineup.empty())
   {
     if (m_autoLineupBase != base || m_autoLineup.empty())
     {
-      const auto fetchLineups = [&]() {
-        core::CoaxClient client(base, m_transport);
-        std::vector<core::LineupDesc> got = client.lineups();
-        return std::make_pair(std::move(got), client.diagnostics());
-      };
-      auto [lineups, diag] = fetchLineups();
-      if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
-        std::tie(lineups, diag) = fetchLineups();   // the kept session expired: renew it once, then retry
+      core::CoaxClient client(base, m_session);
+      const std::vector<core::LineupDesc> lineups = client.lineups();
+      const core::ParseDiagnostics diag = client.diagnostics();
       logDiagnostics(diag, "lineups");
       noteFetchLocked(diag);
       m_autoLineup.clear();
@@ -311,19 +330,6 @@ bool CInstanceCoax::resolveConnectionLocked(std::string& base, std::string& line
   return true;
 }
 
-// The cached stream entry with the session cookie that is current now, as playback properties are built from it. The
-// cookie is not kept in the cache: a renewed session (a 401 on the guide) or a change of account would otherwise
-// leave playback sending the old one.
-core::StreamDesc CInstanceCoax::withSessionLocked(const core::StreamDesc& stream)
-{
-  core::StreamDesc out = stream;
-  const std::string cookie = m_transport.cookie();
-  // Only a stream coax itself serves: a provider's manifest never sees the coax session.
-  if (!cookie.empty() && core::is_own_stream(out, m_channelsBase))
-    out.headers["Cookie"] = cookie;
-  return out;
-}
-
 bool CInstanceCoax::fetchChannelsLocked()
 {
   m_channelsChecked = std::time(nullptr);
@@ -336,16 +342,9 @@ bool CInstanceCoax::fetchChannelsLocked()
     return false;
   // A fresh CoaxClient per fetch: its base URL is fixed at
   // construction in core, while server_url is a mutable setting.
-  core::ParseDiagnostics diag;
-  std::vector<core::ChannelDesc> channels;
-  const auto fetch = [&]() {
-    core::CoaxClient client(base, m_transport);
-    channels = client.channels(lineup);
-    diag = client.diagnostics();
-  };
-  fetch();
-  if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
-    fetch();   // the kept session expired: renewed once, then the fetch again
+  core::CoaxClient client(base, m_session);
+  std::vector<core::ChannelDesc> channels = client.channels(lineup);
+  const core::ParseDiagnostics diag = client.diagnostics();
   logDiagnostics(diag, "channels");
   noteFetchLocked(diag);
 
@@ -369,12 +368,7 @@ bool CInstanceCoax::fetchChannelsLocked()
     return false;
 
   m_channels = std::move(channels);
-  for (auto& ch : m_channels)
-    core::rewrite_stream_url(ch.stream, base);
   m_channelsBase = base;
-  m_streamByUid.clear();
-  for (const auto& ch : m_channels)
-    m_streamByUid[ch.uid] = ch.stream;
   m_cacheValid = true;
   return true;
 }
@@ -384,6 +378,13 @@ bool CInstanceCoax::ensureChannelsLocked()
   if (m_cacheValid)
     return true;
   return fetchChannelsLocked();
+}
+
+const core::ChannelDesc* CInstanceCoax::findChannelLocked(unsigned int uid) const
+{
+  const auto it = std::find_if(m_channels.begin(), m_channels.end(),
+                               [uid](const core::ChannelDesc& ch) { return ch.uid == uid; });
+  return it == m_channels.end() ? nullptr : &*it;
 }
 
 std::vector<std::string> CInstanceCoax::groupNamesLocked() const
@@ -552,30 +553,30 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     const unsigned int uid = channel.GetUniqueId();
-    auto it = m_streamByUid.find(uid);
-    if (it == m_streamByUid.end())
+    const core::ChannelDesc* ch = findChannelLocked(uid);
+    if (ch == nullptr)
     {
       // One refetch on a cache miss (Kodi may ask before any
       // GetChannels, or after a long idle), then give up.
       fetchChannelsLocked();
-      it = m_streamByUid.find(uid);
+      ch = findChannelLocked(uid);
     }
-    if (it == m_streamByUid.end())
+    if (ch == nullptr)
     {
       ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: stream properties for unknown channel uid=%u", uid);
       return PVR_ERROR_FAILED;
     }
 
-    const core::TranslatedStream translated = core::translate(withSessionLocked(it->second), kCoaxTarget);
+    // Kodi reports nothing back once it has the properties, so only what fails here moves on to the next stream.
+    const core::TranslatedStream translated =
+        core::play(*ch, m_channelsBase, m_session, playerOfThisKodi());
     for (const auto& note : translated.diagnostics)
-      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: translate uid=%u: %s", uid, note.c_str());
+      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: play uid=%u: skipped a stream: %s", uid, note.c_str());
 
     if (translated.properties.empty())
     {
-      // Empty stream URL (core already diagnosed it): Kodi cannot
-      // play a property-less channel, so report failure rather
-      // than NO_ERROR with nothing.
-      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: channel uid=%u produced no stream properties", uid);
+      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: channel uid=%u has no stream this Kodi can play", uid);
+      ::kodi::QueueNotification(QUEUE_ERROR, "Coax", ch->name + ": no stream this Kodi can play");
       return PVR_ERROR_FAILED;
     }
     for (const auto& [name, value] : translated.properties)
@@ -620,15 +621,10 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
     // coax refuses a window over 14 days (HTTP 400); Kodi's past + future guide days can add up to more.
     const std::int64_t from = static_cast<std::int64_t>(start);
     const std::int64_t to = std::min(static_cast<std::int64_t>(end), from + 14 * 86400);
-    const auto fetch = [&]() {
-      core::CoaxClient client(base, m_transport);
-      std::vector<core::EpgDesc> got =
-          client.epg(lineup, static_cast<std::uint32_t>(channelUid), from, to);
-      return std::make_pair(std::move(got), client.diagnostics());
-    };
-    auto [entries, diag] = fetch();
-    if (hasHttpStatusNote(diag, "401") && renewSessionLocked(base))
-      std::tie(entries, diag) = fetch();   // the kept session expired: renewed once, then the EPG again
+    core::CoaxClient client(base, m_session);
+    const std::vector<core::EpgDesc> entries =
+        client.epg(lineup, static_cast<std::uint32_t>(channelUid), from, to);
+    const core::ParseDiagnostics diag = client.diagnostics();
     logDiagnostics(diag, "epg");
     noteFetchLocked(diag);
     if (diag.failed)
@@ -657,8 +653,6 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
       tag.SetYear(entry.year);
       // Wire 0 means "unknown": the dev-kit sentinel is -1
       // (EPG_TAG_INVALID_SERIES_EPISODE, verified both majors).
-      // String "s.e" episodes, if ever sent, are already split
-      // into these ints by the core parser (Plan A sends ints).
       tag.SetSeriesNumber(entry.season == 0 ? EPG_TAG_INVALID_SERIES_EPISODE : entry.season);
       tag.SetEpisodeNumber(entry.episode == 0 ? EPG_TAG_INVALID_SERIES_EPISODE : entry.episode);
       tag.SetEpisodePartNumber(EPG_TAG_INVALID_SERIES_EPISODE);

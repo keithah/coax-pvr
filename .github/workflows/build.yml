@@ -95,7 +95,7 @@ jobs:
         mkdir -p ${app_id}/build
         $CXX -std=c++17 -I${app_id}/src/core -I${app_id}/third_party \
           ${app_id}/tests/test_core.cpp \
-          ${app_id}/src/core/Parse.cpp ${app_id}/src/core/Translate.cpp ${app_id}/src/core/CoaxClient.cpp ${app_id}/src/core/Mdns.cpp \
+          ${app_id}/src/core/*.cpp \
           -o ${app_id}/build/test_core
         ${app_id}/build/test_core
     - name: Prepare

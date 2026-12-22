@@ -2,7 +2,8 @@
 
 Manual, recorded per release. Source of truth: coax repo
 `docs/superpowers/plans/2026-12-14-kodi-pvr-addon-plan.md`, Task B5.
-Wire shapes: Plan A §A1 ≡ Plan B §B1 (`src/core/Types.h` header).
+Wire shapes: coax's client API (`docs/client-api/openapi.yaml` in the coax
+repo). The records below are from builds that used the removed `/pvr/v1`.
 
 1. Channels/numbers/groups match coax `/output` M3U for the lineup.
 2. EPG populates now→+3d; titles/subtitles/episode numbers sane
@@ -10,10 +11,12 @@ Wire shapes: Plan A §A1 ≡ Plan B §B1 (`src/core/Types.h` header).
 3. TS tune plays via Kodi (realtime, no long buffering).
 4. Clear-HLS lineup tune plays titles/audio tracks through
    inputstream.adaptive.
-5. **DRM:** only if Plan-A Task 5 data + D-A1 Option 1/2 landed.
-   Otherwise verify explicitly that the channel arrives as
-   `ts`/bridge-clear and plays, and that the translator's DRM branch
-   is covered by fixtures only — state which in the release notes.
+5. **DRM:** a Widevine channel plays through coax's relay on Omega and
+   Piers, at home without an account and away with one; the license
+   request has a `Content-Length`. FairPlay on Piers/Apple.
+   **Sign-in:** away from home and with *Require sign-in at home* on;
+   one device in coax's list after several Kodi restarts; *Revoke*
+   leads to one new sign-in; a changed URL signs the old one out.
 6. Renumber a channel in coax ⇒ Kodi uid binding survives, number
    updates, no duplicate channel.
 7. **Stream-limit slate:** exhaust provider lines with other

@@ -155,126 +155,27 @@ int as_int(const Json& obj, const char* key, ParseDiagnostics& diag, const char*
   return static_cast<int>(v);
 }
 
-std::map<std::string, std::string> as_string_map(const Json& obj, const char* key,
-                                                 ParseDiagnostics& diag,
-                                                 const char* ctx)
-{
-  std::map<std::string, std::string> out;
-  const Json* v = field(obj, key);
-  if (v == nullptr)
-    return out;
-  if (!v->is_object())
-  {
-    note(diag, std::string(ctx) + "." + key + "_wrong_type");
-    return out;
-  }
-  for (auto it = v->begin(); it != v->end(); ++it)
-  {
-    if (!it.value().is_string())
-    {
-      note(diag, std::string(ctx) + "." + key + "_nonstring_entry");
-      continue;
-    }
-    out[it.key()] = it.value().get<std::string>();
-  }
-  return out;
-}
-
-DrmDesc parse_drm(const Json& streamObj, ParseDiagnostics& diag)
-{
-  DrmDesc d;
-  d.type = as_string(streamObj, "type", diag, "drm");
-  d.keySystem = as_string(streamObj, "key_system", diag, "drm");
-  d.licenseUrl = as_string(streamObj, "license_url", diag, "drm");
-  d.licenseHeaders = as_string_map(streamObj, "license_headers", diag, "drm");
-  d.useHttpGet = as_bool(streamObj, "use_http_get", diag, "drm");
-  d.priority = as_int(streamObj, "priority", diag, "drm");
-  d.forceSingleSession = as_bool(streamObj, "force_single_session", diag, "drm");
-  if (const Json* v = field(streamObj, "server_certificate"))
-  {
-    if (v->is_string())
-      d.serverCert = v->get<std::string>();
-    else
-      note(diag, "drm.server_certificate_wrong_type");
-  }
-  if (const Json* v = field(streamObj, "init_data"))
-  {
-    if (v->is_string())
-      d.initData = v->get<std::string>();
-    else
-      note(diag, "drm.init_data_wrong_type");
-  }
-  const auto optional_string = [&streamObj, &diag](const char* key,
-                                                   std::optional<std::string>& out) {
-    if (const Json* v = field(streamObj, key))
-    {
-      if (v->is_string())
-        out = v->get<std::string>();
-      else
-        note(diag, std::string("drm.") + key + "_wrong_type");
-    }
-  };
-  optional_string("server_certificate_url", d.serverCertUrl);
-  optional_string("content_id", d.contentId);
-  optional_string("req_data", d.reqData);
-  optional_string("wrapper", d.wrapper);
-  optional_string("unwrapper", d.unwrapper);
-  d.unwrapperParams = as_string_map(streamObj, "unwrapper_params", diag, "drm");
-  return d;
-}
-
-StreamDesc parse_stream(const Json& channelObj, const std::string& mirror,
-                        ParseDiagnostics& diag)
+StreamDesc parse_stream(const Json& s, ParseDiagnostics& diag)
 {
   StreamDesc out;
-  const Json* v = field(channelObj, "stream");
-  if (v == nullptr)
-  {
-    // Mirror used only when the stream object itself is absent (B4).
-    note(diag, "stream_absent_using_mirror");
-    out.kind = StreamKind::Unknown;
-    out.url = mirror;
-    return out;
-  }
-  if (!v->is_object())
-  {
-    note(diag, "stream_wrong_type_using_mirror");
-    out.kind = StreamKind::Unknown;
-    out.url = mirror;
-    return out;
-  }
-  const Json& s = *v;
-  if (const Json* k = field(s, "kind"))
-  {
-    if (k->is_string())
-    {
-      ParseDiagnostics kd = parse_stream_kind(k->get<std::string>(), out.kind);
-      for (const std::string& n : kd.notes)
-        note(diag, n);
-    }
-    else
-    {
-      note(diag, "stream.kind_wrong_type");
-      out.kind = StreamKind::Unknown;
-    }
-  }
-  else
-  {
-    note(diag, "stream.kind_missing");
-    out.kind = StreamKind::Unknown;
-  }
-  if (field(s, "url") == nullptr)
-    note(diag, "stream.url_missing");
-  out.url = as_string(s, "url", diag, "stream"); // authoritative over mirror
+  const ParseDiagnostics kd = parse_stream_kind(as_string(s, "kind", diag, "stream"), out.kind);
+  for (const std::string& n : kd.notes)
+    note(diag, n);
+  out.url = as_string(s, "url", diag, "stream");
   out.isRealtime = as_bool(s, "is_realtime", diag, "stream");
-  out.headers = as_string_map(s, "headers", diag, "stream");
-  out.extraProperties = as_string_map(s, "extra_properties", diag, "stream");
   if (const Json* d = field(s, "drm"))
   {
-    if (d->is_object())
-      out.drm = parse_drm(*d, diag);
-    else
+    // Never played as a clear stream, whatever the block holds.
+    out.encrypted = true;
+    if (!d->is_object())
       note(diag, "stream.drm_wrong_type");
+    out.drm.type = as_string(*d, "type", diag, "drm");
+    out.drm.keySystem = as_string(*d, "key_system", diag, "drm");
+    out.drm.manifestUrl = as_string(*d, "manifest_url", diag, "drm");
+    out.drm.licenseUrl = as_string(*d, "license_url", diag, "drm");
+    out.drm.certificateUrl = as_string(*d, "certificate_url", diag, "drm");
+    out.drm.serverCert = as_string(*d, "server_certificate", diag, "drm");
+    out.drm.contentId = as_string(*d, "content_id", diag, "drm");
   }
   return out;
 }
@@ -425,7 +326,7 @@ ParseDiagnostics parse_stream_kind(const std::string& s, StreamKind& out)
   }
   else
   {
-    out = StreamKind::Unknown; // url is retained by the caller
+    out = StreamKind::Unknown;
     note(diag, "unknown_kind:" + s);
   }
   return diag;
@@ -518,8 +419,19 @@ std::vector<ChannelDesc> parse_channels_json(const std::string& body, ParseDiagn
       }
       if (d.groups.empty() && !group.empty())
         d.groups.push_back(group);
-      const std::string mirror = as_string(e, "stream_url", diag, "channel");
-      d.stream = parse_stream(e, mirror, diag);
+      if (const Json* streams = field(e, "streams"))
+      {
+        if (!streams->is_array())
+          note(diag, "channel.streams_wrong_type");
+        else
+          for (const Json& item : *streams)
+          {
+            if (item.is_object())
+              d.streams.push_back(parse_stream(item, diag));
+            else
+              note(diag, "channel.streams_nonobject_entry");
+          }
+      }
       if (d.uid == 0)
       {
         note(diag, "channel_uid_zero_skipped");
@@ -580,6 +492,19 @@ std::vector<EpgDesc> parse_epg_json(const std::string& body, ParseDiagnostics& d
     diag.failed = true;
   }
   return out;
+}
+
+std::string parse_string_field(const std::string& body, const char* key)
+{
+  try
+  {
+    ParseDiagnostics diag;
+    return as_string(Json::parse(body), key, diag, "");
+  }
+  catch (...)
+  {
+    return "";
+  }
 }
 
 } // namespace coax::core

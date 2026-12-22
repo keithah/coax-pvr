@@ -1,50 +1,28 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// B4 core tests: single binary, self-built assert main (chosen over a
-// fetched framework — builder's call, recorded here; no Kodi SDK, no
-// curl). Build & run (from repo root):
-//   clang++ -std=c++17 -Isrc/core -Ithird_party tests/test_core.cpp \
-//     src/core/Parse.cpp src/core/Translate.cpp src/core/CoaxClient.cpp \
-//     src/core/Mdns.cpp -o build/test_core && ./build/test_core
+// Core tests: one binary with its own small assert main, no Kodi SDK and no
+// curl. Build and run (from the repo root):
+//   mkdir -p build && clang++ -std=c++17 -Wall -Wextra -Isrc/core -Ithird_party \
+//     tests/test_core.cpp src/core/*.cpp -o build/test_core && ./build/test_core
 //
-// Decisions pinned by this file (see translator-cases.md; REAL
-// property names corrected Dec 14 review — the original table had
-// majority-wrong spellings, case 2 `streamurl` was correct):
-//  * Emitted keys are FINAL names: streamurl, isrealtimestream,
-//    inputstream.adaptive.{manifest_headers,stream_headers,
-//    license_type,license_key,license_url,license_url_append,
-//    drm_legacy,common_headers,drm}. Wire JSON keys (stream_url,
-//    license_url in fixtures) are input shape, not emitted keys.
-//  * TS always mimetype=video/mp2t (plain and headers forms).
-//  * isrealtimestream=false: property omitted (case 1b).
-//  * Omega widevine/playready: license_type+license_key pipe ONLY.
-//    Omega clearkey: inputstream.adaptive.drm_legacy ONLY (IA
-//    rejects license_key for org.w3.clearkey); never both forms.
-//  * Omega split (case 8a, IA-style): LICENSE URL ONLY split into
-//    .license_url (first 1023 chars, safe limit for char[1024]) +
-//    .license_url_append (remainder), license_key first field
-//    empty; append >1023 -> license_url_too_long + plain fallback.
-//  * Piers JSON: absent wire optionals (init_data, server_certificate,
-//    req_headers) omitted; unwrapper_params/keyids are {}; negative
-//    priority -> 0 + negative_priority_defaulted.
-//  * Empty url: empty property set; extras DROPPED with
-//    extra_properties_dropped_empty_url:<keys> (empty-url wins).
-//  * Known drm types are widevine/playready/clearkey (short or
-//    full-form); empty type + valid key_system uses key_system as
-//    the signal; anything else falls back plain, per case 5.
-//  * B3 prep: CoaxClient::diagnostics() by value (snapshot);
-//    parse skips empty-id lineups and uid-0 channels; a string
-//    season/episode is a wrong type (coax sends ints): note + 0.
+// tests/fixtures/ holds copies of the answers coax's own tests record
+// (tests/fixtures/clientapi/ in the coax repository).
+// tests/translator-cases.md is the table of the properties.
 
 #include "CoaxClient.h"
 #include "Mdns.h"
 #include "Parse.h"
+#include "Play.h"
+#include "Session.h"
 #include "Translate.h"
 
 #include <cstdint>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace coax::core;
@@ -103,40 +81,84 @@ std::string prop_or(const TranslatedStream& t, const std::string& key)
   return p == nullptr ? std::string("<absent>") : *p;
 }
 
-StreamDesc base_ts()
+std::string fixture(const std::string& name)
 {
-  StreamDesc s;
-  s.kind = StreamKind::Ts;
-  s.url = "http://coax:7780/stream/abc.ts";
-  s.isRealtime = true;
-  return s;
+  const std::string here = __FILE__; // CI runs from outside the repo root
+  std::ifstream in(here.substr(0, here.find_last_of("/\\") + 1) + "fixtures/" + name);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (text.empty())
+    report_fail(__FILE__, __LINE__, "cannot read fixture " + name);
+  return text;
 }
 
-StreamDesc base_hls()
+const std::string kBase = "http://coax:7780";
+const std::string kToken = "made-up-token-shown-to-this-device-once";
+const std::string kMedia = "ZGV2aWNlLWlkfHUxfDE3MDAwMjE2MDB8c2lnbmF0dXJl";
+const std::string kSource = "https://cdn.example/live/x.m3u8";
+
+struct Request
 {
-  StreamDesc s;
-  s.kind = StreamKind::Hls;
-  s.url = "http://coax:7780/stream/def.m3u8";
-  s.isRealtime = true;
-  return s;
+  std::string method;
+  std::string url;
+  std::string body;
+  Headers headers;
+  bool has_token() const { return headers.count("Authorization") != 0; }
+};
+
+// Answers by "METHOD url"; anything else is 404. guard: only a request with
+// "Bearer <guard>" is answered, others get a 401 (away from home).
+struct FakeTransport : ITransport
+{
+  std::map<std::string, HttpResponse> answers;
+  std::string guard;
+  bool throw_it = false;
+  std::vector<Request> requests;
+
+  HttpResponse answer(const Request& r)
+  {
+    requests.push_back(r);
+    if (throw_it)
+      throw std::runtime_error("boom");
+    const auto it = answers.find(r.method + " " + r.url);
+    const bool login = r.url.find("/client/v1/login") != std::string::npos;
+    if (!guard.empty() && !login)
+    {
+      const auto auth = r.headers.find("Authorization");
+      if (auth == r.headers.end() || auth->second != "Bearer " + guard)
+        return {401, "{\"error\": \"Sign in first.\"}"};
+    }
+    return it == answers.end() ? HttpResponse{404, "{}"} : it->second;
+  }
+  HttpResponse get(const std::string& url, const Headers& headers) override
+  {
+    return answer({"GET", url, "", headers});
+  }
+  HttpResponse post(const std::string& url, const std::string& body, const Headers& headers) override
+  {
+    return answer({"POST", url, body, headers});
+  }
+  int count(const std::string& part) const
+  {
+    int n = 0;
+    for (const Request& r : requests)
+      n += r.url.find(part) != std::string::npos;
+    return n;
+  }
+};
+
+// The channel of one fixture, as the client hands it over.
+ChannelDesc fixture_channel(const std::string& name, const std::string& base = kBase)
+{
+  FakeTransport t;
+  t.answers["GET " + base + "/client/v1/lineups/main/channels"] = {200, "[" + fixture(name) + "]"};
+  CoaxClient client(base, t);
+  const std::vector<ChannelDesc> channels = client.channels("main");
+  CHECK(client.diagnostics().notes.empty());
+  CHECK(channels.size() == 1);
+  return channels.empty() ? ChannelDesc{} : channels.front();
 }
 
-DrmDesc full_drm()
-{
-  DrmDesc d;
-  d.type = "widevine";
-  d.keySystem = "com.widevine.alpha";
-  d.licenseUrl = "https://license.example/acquire";
-  d.licenseHeaders = {{"Authorization", "Bearer a&b"}, {"X-Key", "v=1"}};
-  d.useHttpGet = true;
-  d.serverCert = "CERTDATA";
-  d.initData = "INITB64";
-  d.priority = 7;
-  d.forceSingleSession = true;
-  return d;
-}
-
-// Pinned encoder example + unicode bytes (UTF-8 values are encoded
+// Encoder example + unicode bytes (UTF-8 values are encoded
 // bytewise): e-acute = C3 A9, snowman = E2 98 83.
 void test_header_encoder()
 {
@@ -174,728 +196,504 @@ void test_parse_number()
   CHECK(parse_number("99999999999999999999").diagnostic); // overflow (decision)
 }
 
-void test_translate_ts()
-{
-  // Case 1 / 1b.
-  StreamDesc s = base_ts();
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK_STR(prop_or(r, "streamurl"), s.url);
-    CHECK_STR(prop_or(r, "isrealtimestream"), "true");
-    CHECK_STR(prop_or(r, "mimetype"), "video/mp2t"); // TS always
-    CHECK(prop(r, "stream_url") == nullptr);         // bare wrong name absent
-    CHECK(prop(r, "isrealtime") == nullptr);         // bare wrong name absent
-    CHECK(r.diagnostics.empty());
-  }
-  s.isRealtime = false;
-  const TranslatedStream r1b = translate(s, Target::Omega);
-  CHECK(prop(r1b, "isrealtimestream") == nullptr);
-  CHECK_STR(prop_or(r1b, "streamurl"), s.url);
-  CHECK_STR(prop_or(r1b, "mimetype"), "video/mp2t");
-
-  // Case 2: pipe modality + mimetype.
-  s = base_ts();
-  s.headers = {{"User-Agent", "Coax PVR/1.0"}, {"X-Token", "a&b=c"}};
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK_STR(prop_or(r, "streamurl"),
-              s.url + "|User-Agent=Coax%20PVR%2F1.0&X-Token=a%26b%3Dc");
-    CHECK_STR(prop_or(r, "mimetype"), "video/mp2t");
-    CHECK_STR(prop_or(r, "isrealtimestream"), "true");
-    CHECK(prop(r, "inputstream") == nullptr);
-  }
-
-  // Case 2a: empty header map -> bare url, no trailing pipe.
-  s = base_ts();
-  const TranslatedStream r2a = translate(s, Target::Piers);
-  CHECK(prop_or(r2a, "streamurl").find('|') == std::string::npos);
-  CHECK_STR(prop_or(r2a, "mimetype"), "video/mp2t");
-}
-
-void test_translate_hls_clear()
-{
-  StreamDesc s = base_hls();
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK_STR(prop_or(r, "inputstream"), "inputstream.adaptive");
-    CHECK_STR(prop_or(r, "mimetype"), "application/x-mpegURL");
-    CHECK_STR(prop_or(r, "streamurl"), s.url);
-    CHECK_STR(prop_or(r, "isrealtimestream"), "true");
-    CHECK(prop(r, "manifest_type") == nullptr); // pinned: never
-    CHECK(prop(r, "inputstream.adaptive.manifest_headers") == nullptr);
-    CHECK(prop(r, "inputstream.adaptive.stream_headers") == nullptr);
-    CHECK(prop(r, "inputstream.adaptive.common_headers") == nullptr);
-    CHECK(prop(r, "manifest_headers") == nullptr); // bare wrong names absent
-    CHECK(prop(r, "stream_headers") == nullptr);
-  }
-
-  // Case 3a: headers duplicated on Omega, single common on Piers.
-  s.headers = {{"User-Agent", "Coax PVR/1.0"}, {"X-Token", "a&b=c"}};
-  const std::string block = "User-Agent=Coax%20PVR%2F1.0&X-Token=a%26b%3Dc";
-  const TranslatedStream ro = translate(s, Target::Omega);
-  CHECK_STR(prop_or(ro, "inputstream.adaptive.manifest_headers"), block);
-  CHECK_STR(prop_or(ro, "inputstream.adaptive.stream_headers"), block);
-  CHECK(prop(ro, "inputstream.adaptive.common_headers") == nullptr);
-  CHECK(prop(ro, "manifest_type") == nullptr);
-  const TranslatedStream rp = translate(s, Target::Piers);
-  CHECK_STR(prop_or(rp, "inputstream.adaptive.common_headers"), block);
-  CHECK(prop(rp, "inputstream.adaptive.manifest_headers") == nullptr);
-  CHECK(prop(rp, "inputstream.adaptive.stream_headers") == nullptr);
-}
-
-void test_translate_drm_full()
-{
-  StreamDesc s = base_hls();
-  s.drm = full_drm();
-
-  // Omega, case 4 + 4c.
-  const TranslatedStream ro = translate(s, Target::Omega);
-  CHECK_STR(prop_or(ro, "inputstream"), "inputstream.adaptive");
-  CHECK_STR(prop_or(ro, "mimetype"), "application/x-mpegURL");
-  CHECK_STR(prop_or(ro, "inputstream.adaptive.license_type"), "com.widevine.alpha");
-  CHECK_STR(prop_or(ro, "inputstream.adaptive.license_key"),
-            "https://license.example/acquire|Authorization=Bearer%20a%26b&X-Key=v%3D1|"
-            "R{SSM}|R");
-  CHECK(prop(ro, "inputstream.adaptive.license_headers") == nullptr); // no such property
-  CHECK(prop(ro, "inputstream.adaptive.drm_legacy") == nullptr); // widevine: pipe only
-  CHECK(prop(ro, "inputstream.adaptive.drm") == nullptr);
-  CHECK(prop(ro, "inputstream.adaptive.license_url") == nullptr);
-  CHECK(prop(ro, "license_type") == nullptr); // bare wrong names absent
-  CHECK(prop(ro, "license_key") == nullptr);
-  CHECK(prop(ro, "streamurl") != nullptr);
-  const std::vector<std::string> want_diags = {
-      "unexpressed_drm_field:use_http_get",
-      "unexpressed_drm_field:server_certificate",
-      "unexpressed_drm_field:init_data",
-      "unexpressed_drm_field:priority",
-      "unexpressed_drm_field:force_single_session",
-  };
-  CHECK(ro.diagnostics == want_diags);
-
-  // Piers, case 4: exact JSON string for the full-field fixture.
-  const TranslatedStream rp = translate(s, Target::Piers);
-  const std::string want_json =
-      "{\"com.widevine.alpha\":{\"force_single_session\":true,"
-      "\"persistent_storage\":false,\"secure_decoder\":false,"
-      "\"init_data\":\"INITB64\",\"pre_init_data\":\"\",\"priority\":7,"
-      "\"license\":{\"server_certificate\":\"CERTDATA\","
-      "\"server_url\":\"https://license.example/acquire\","
-      "\"use_http_get_request\":true,"
-      "\"req_headers\":\"Authorization=Bearer%20a%26b&X-Key=v%3D1\","
-      "\"req_params\":\"\",\"req_data\":\"\",\"wrapper\":\"\",\"unwrapper\":\"\","
-      "\"unwrapper_params\":{},\"keyids\":{}}}}";
-  CHECK_STR(prop_or(rp, "inputstream.adaptive.drm"), want_json);
-  CHECK(prop(rp, "inputstream.adaptive.license_type") == nullptr);
-  CHECK(prop(rp, "inputstream.adaptive.license_key") == nullptr);
-  CHECK(prop(rp, "inputstream.adaptive.drm_legacy") == nullptr);
-  CHECK(rp.diagnostics.empty());
-}
-
-void test_translate_drm_variants()
-{
-  // Case 4a: short/absent wire key_system mapped; playready too.
-  StreamDesc s = base_hls();
-  DrmDesc d = full_drm();
-  d.keySystem = "widevine";
-  s.drm = d;
-  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.license_type"),
-            "com.widevine.alpha");
-  d.keySystem = "";
-  s.drm = d;
-  CHECK(prop_or(translate(s, Target::Piers), "inputstream.adaptive.drm")
-            .find("{\"com.widevine.alpha\"") == 0);
-  d.type = "playready";
-  d.keySystem = "com.microsoft.playready";
-  s.drm = d;
-  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.license_type"),
-            "com.microsoft.playready");
-  CHECK(prop(translate(s, Target::Omega), "inputstream.adaptive.drm_legacy") == nullptr);
-
-  // Case 4 (clearkey, Omega): drm_legacy ONLY — IA rejects
-  // license_key for org.w3.clearkey; never both forms.
-  d.type = "clearkey";
-  d.keySystem = "";
-  d.licenseUrl = "https://license.example/acquire";
-  d.licenseHeaders = {{"Authorization", "Bearer a&b"}, {"X-Key", "v=1"}};
-  d.useHttpGet = false;
-  d.serverCert.reset();
-  d.initData.reset();
-  d.priority = 0;
-  d.forceSingleSession = false;
-  s.drm = d;
-  const TranslatedStream rck = translate(s, Target::Omega);
-  CHECK_STR(prop_or(rck, "inputstream.adaptive.drm_legacy"),
-            "org.w3.clearkey|https://license.example/acquire|"
-            "Authorization=Bearer%20a%26b&X-Key=v%3D1");
-  CHECK(prop(rck, "inputstream.adaptive.license_key") == nullptr);
-  CHECK(prop(rck, "inputstream.adaptive.license_type") == nullptr);
-  CHECK(prop(rck, "drm_legacy") == nullptr); // bare wrong name absent
-  CHECK(prop_or(translate(s, Target::Piers), "inputstream.adaptive.drm")
-            .find("{\"org.w3.clearkey\"") == 0);
-
-  // Clearkey, no license headers: two-field legacy form.
-  d.licenseHeaders.clear();
-  s.drm = d;
-  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.drm_legacy"),
-            "org.w3.clearkey|https://license.example/acquire");
-
-  // Empty drm.type + valid full-form key_system: key_system is the
-  // type signal (reviewer gap). Short key_system works too.
-  d.type = "";
-  d.keySystem = "com.microsoft.playready";
-  d.licenseUrl = "https://lic.example/pr";
-  s.drm = d;
-  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.license_type"),
-            "com.microsoft.playready");
-  d.keySystem = "org.w3.clearkey";
-  s.drm = d;
-  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.drm_legacy"),
-            "org.w3.clearkey|https://lic.example/pr");
-  d.keySystem = "com.example.unknown";
-  s.drm = d;
-  const TranslatedStream runk = translate(s, Target::Omega);
-  CHECK(prop(runk, "inputstream") == nullptr); // plain fallback
-  CHECK(has_note(runk.diagnostics, "unknown_drm_type:com.example.unknown"));
-
-  // Case 4b: no license headers.
-  s = base_hls();
-  DrmDesc m;
-  m.type = "widevine";
-  m.licenseUrl = "https://lic.example/x";
-  s.drm = m;
-  const TranslatedStream ro = translate(s, Target::Omega);
-  CHECK_STR(prop_or(ro, "inputstream.adaptive.license_key"), "https://lic.example/x"); // bare
-  CHECK(ro.diagnostics.empty()); // all optionals at defaults: nothing unexpressed
-  const TranslatedStream rp = translate(s, Target::Piers);
-  const std::string want_min =
-      "{\"com.widevine.alpha\":{\"force_single_session\":false,"
-      "\"persistent_storage\":false,\"secure_decoder\":false,"
-      "\"pre_init_data\":\"\",\"priority\":0,\"license\":{"
-      "\"server_url\":\"https://lic.example/x\",\"use_http_get_request\":false,"
-      "\"req_params\":\"\",\"req_data\":\"\",\"wrapper\":\"\",\"unwrapper\":\"\","
-      "\"unwrapper_params\":{},\"keyids\":{}}}}";
-  CHECK_STR(prop_or(rp, "inputstream.adaptive.drm"), want_min); // no req_headers/init_data/cert keys
-  CHECK(prop_or(rp, "inputstream.adaptive.drm").find("req_headers") ==
-        std::string::npos);
-
-  // Piers negative priority: default 0 + diagnostic.
-  m.priority = -3;
-  s.drm = m;
-  const TranslatedStream rneg = translate(s, Target::Piers);
-  CHECK_STR(prop_or(rneg, "inputstream.adaptive.drm"), want_min);
-  CHECK(has_note(rneg.diagnostics, "negative_priority_defaulted"));
-  const TranslatedStream rnegO = translate(s, Target::Omega);
-  CHECK(has_note(rnegO.diagnostics, "unexpressed_drm_field:priority"));
-}
-
-void test_translate_dash_and_fairplay()
-{
-  // DASH Widevine/PlayReady on both targets: same IA path, DASH mimetype.
-  StreamDesc s = base_hls();
-  s.kind = StreamKind::Dash;
-  s.url = "http://coax:7780/stream/def.mpd";
-  DrmDesc d;
-  d.type = "widevine";
-  d.keySystem = "com.widevine.alpha";
-  d.licenseUrl = "https://license.example/acquire";
-  d.licenseHeaders = {{"X-Key", "v"}};
-  s.drm = d;
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK_STR(prop_or(r, "inputstream"), "inputstream.adaptive");
-    CHECK_STR(prop_or(r, "mimetype"), "application/dash+xml");
-    CHECK_STR(prop_or(r, "streamurl"), s.url);
-    CHECK_STR(prop_or(r, "isrealtimestream"), "true");
-    CHECK(prop(r, "manifest_type") == nullptr);
-  }
-  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.license_type"),
-            "com.widevine.alpha");
-  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.license_key"),
-            "https://license.example/acquire|X-Key=v|R{SSM}|R");
-  CHECK(prop_or(translate(s, Target::Piers), "inputstream.adaptive.drm")
-            .find("{\"com.widevine.alpha\"") == 0);
-
-  // FairPlay on Piers: AVPlayer properties, no IA, JSON license contract.
-  s = base_hls();
-  s.headers = {{"X-Token", "a&b=c"}};
-  DrmDesc fp;
-  fp.type = "fairplay";
-  fp.keySystem = "com.apple.fps";
-  fp.licenseUrl = "https://lic.example/fps";
-  fp.licenseHeaders = {{"Authorization", "Bearer a&b"}};
-  fp.serverCert = "Q0VSVA==";
-  fp.contentId = "ckc://asset";
-  fp.reqData = "UkVRREFUQQ==";
-  fp.wrapper = "cbcs";
-  fp.unwrapper = "custom";
-  fp.unwrapperParams = {{"path_data", "dGVzdA=="}};
-  s.drm = fp;
-  const TranslatedStream rp = translate(s, Target::Piers);
-  CHECK(prop(rp, "inputstream") == nullptr);
-  CHECK(prop(rp, "inputstream.adaptive.drm") == nullptr);
-  CHECK_STR(prop_or(rp, "mimetype"), "application/x-mpegURL");
-  CHECK_STR(prop_or(rp, "streamurl"), s.url);
-  CHECK_STR(prop_or(rp, "isrealtimestream"), "true");
-  CHECK_STR(prop_or(rp, "avplayer.manifest_headers"), "X-Token=a%26b%3Dc");
-  CHECK_STR(prop_or(rp, "avplayer.stream_headers"), "X-Token=a%26b%3Dc");
-  const std::string want_fp =
-      "{\"com.apple.fps\":{\"license\":{"
-      "\"server_url\":\"https://lic.example/fps\","
-      "\"server_certificate\":\"Q0VSVA==\","
-      "\"req_headers\":\"Authorization=Bearer%20a%26b\","
-      "\"req_data\":\"UkVRREFUQQ==\",\"wrapper\":\"cbcs\","
-      "\"unwrapper\":\"custom\","
-      "\"unwrapper_params\":{\"path_data\":\"dGVzdA==\"},"
-      "\"content_id\":\"ckc://asset\"}}}";
-  CHECK_STR(prop_or(rp, "avplayer.drm"), want_fp);
-
-  // FairPlay with only a certificate URL.
-  DrmDesc fpUrl;
-  fpUrl.type = "fairplay";
-  fpUrl.keySystem = "fairplay";
-  fpUrl.licenseUrl = "https://lic.example/fps";
-  fpUrl.serverCertUrl = "https://lic.example/cert";
-  s = base_hls();
-  s.drm = fpUrl;
-  const TranslatedStream rpUrl = translate(s, Target::Piers);
-  CHECK_STR(prop_or(rpUrl, "avplayer.drm"),
-            "{\"com.apple.fps\":{\"license\":{"
-            "\"server_url\":\"https://lic.example/fps\","
-            "\"server_certificate_url\":\"https://lic.example/cert\"}}}");
-
-  // FairPlay needs a certificate; Omega has no FairPlay path.
-  DrmDesc fpNoCert;
-  fpNoCert.type = "fairplay";
-  fpNoCert.licenseUrl = "https://lic.example/fps";
-  s = base_hls();
-  s.drm = fpNoCert;
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK_STR(prop_or(r, "streamurl"), s.url);
-    CHECK(prop(r, "avplayer.drm") == nullptr);
-    CHECK(prop(r, "inputstream") == nullptr);
-    CHECK(has_note(r.diagnostics,
-                   t == Target::Omega ? "fairplay_unsupported"
-                                      : "drm_server_certificate_missing"));
-  }
-  DrmDesc fpCert;
-  fpCert.type = "fairplay";
-  fpCert.licenseUrl = "https://lic.example/fps";
-  fpCert.serverCert = "Q0VSVA==";
-  s = base_hls();
-  s.drm = fpCert;
-  const TranslatedStream rOmega = translate(s, Target::Omega);
-  CHECK(prop(rOmega, "streamurl") != nullptr && prop(rOmega, "avplayer.drm") == nullptr);
-  CHECK(has_note(rOmega.diagnostics, "fairplay_unsupported"));
-
-  // FairPlay is HLS only.
-  s = base_hls();
-  s.kind = StreamKind::Dash;
-  s.drm = fpCert;
-  const TranslatedStream rDash = translate(s, Target::Piers);
-  CHECK(prop(rDash, "avplayer.drm") == nullptr);
-  CHECK(has_note(rDash.diagnostics, "fairplay_requires_hls"));
-
-  // Parse the new wire fields and kind.
-  ParseDiagnostics diag;
-  const std::vector<ChannelDesc> parsed = parse_channels_json(R"JSON([
-    {"uid":9001,"number":"1","name":"DASH","stream":{"kind":"dash",
-      "url":"https://cdn/x.mpd","is_realtime":true,"drm":{
-        "type":"widevine","key_system":"com.widevine.alpha",
-        "license_url":"https://lic/x"}}},
-    {"uid":9002,"number":"2","name":"FP","stream":{"kind":"hls",
-      "url":"https://cdn/y.m3u8","is_realtime":true,"drm":{
-        "type":"fairplay","key_system":"com.apple.fps",
-        "license_url":"https://lic/fps","license_headers":{"X-Key":"v"},
-        "server_certificate_url":"https://lic/cert","content_id":"asset-1",
-        "req_data":"UkVR","wrapper":"cbcs","unwrapper":"u",
-        "unwrapper_params":{"path_data":"cGF0aA=="}}}}])JSON", diag);
-  CHECK(parsed.size() == 2);
-  if (parsed.size() == 2)
-  {
-    CHECK(parsed[0].stream.kind == StreamKind::Dash);
-    const TranslatedStream d0 = translate(parsed[0].stream, Target::Omega);
-    CHECK_STR(prop_or(d0, "mimetype"), "application/dash+xml");
-    CHECK(parsed[1].stream.drm.has_value());
-    if (parsed[1].stream.drm)
-    {
-      const DrmDesc& p = *parsed[1].stream.drm;
-      CHECK_STR(p.type, "fairplay");
-      CHECK(p.serverCertUrl.has_value() && *p.serverCertUrl == "https://lic/cert");
-      CHECK(p.contentId.has_value() && *p.contentId == "asset-1");
-      CHECK(p.reqData.has_value() && *p.reqData == "UkVR");
-      CHECK(p.wrapper.has_value() && *p.wrapper == "cbcs");
-      CHECK(p.unwrapper.has_value() && *p.unwrapper == "u");
-      CHECK(p.unwrapperParams.at("path_data") == "cGF0aA==");
-    }
-  }
-}
-
-void test_translate_fallbacks_and_overrides()
-{
-  // Case 5: unknown drm.type -> plain fallback + diagnostic.
-  StreamDesc s = base_hls();
-  DrmDesc d;
-  d.type = "marlin";
-  d.licenseUrl = "https://lic.example/m";
-  s.drm = d;
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK_STR(prop_or(r, "streamurl"), s.url);
-    CHECK(prop(r, "inputstream") == nullptr);
-    CHECK(has_note(r.diagnostics, "unknown_drm_type:marlin"));
-  }
-
-  // Case 6: unknown kind -> plain fallback + diagnostic.
-  s = base_ts();
-  s.kind = StreamKind::Unknown;
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK_STR(prop_or(r, "streamurl"), s.url);
-    CHECK(prop(r, "mimetype") == nullptr);
-    CHECK(has_note(r.diagnostics, "unknown_kind"));
-  }
-
-  // Case 7 (+3b): extra_properties last, verbatim, wins collisions.
-  s = base_hls();
-  s.extraProperties = {{"inputstream", "inputstream.ffmpegdirect"},
-                       {"streamurl", "override://x"},
-                       {"custom_prop", "v"}};
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK_STR(prop_or(r, "inputstream"), "inputstream.ffmpegdirect");
-    CHECK_STR(prop_or(r, "streamurl"), "override://x");
-    CHECK_STR(prop_or(r, "custom_prop"), "v");
-  }
-
-  // Case 9: empty url -> empty set + diagnostic; empty-url WINS
-  // over extras, dropped loudly naming the keys.
-  s = base_hls();
-  s.url = "";
-  s.extraProperties = {{"custom_prop", "v"}, {"zzz_extra", "w"}};
-  for (const Target t : {Target::Omega, Target::Piers})
-  {
-    const TranslatedStream r = translate(s, t);
-    CHECK(r.properties.empty());
-    CHECK(has_note(r.diagnostics, "empty_url"));
-    CHECK(has_note(r.diagnostics, "extra_properties_dropped_empty_url:custom_prop,zzz_extra"));
-  }
-  s.extraProperties.clear();
-  const TranslatedStream r9bare = translate(s, Target::Omega);
-  CHECK(r9bare.properties.empty());
-  CHECK(has_note(r9bare.diagnostics, "empty_url"));
-  CHECK(!has_note(r9bare.diagnostics, "extra_properties_dropped_empty_url"));
-}
-
-void test_translate_long_license()
-{
-  // IA-style Omega split (case 8a/8b), safe limit 1023 for
-  // char[1024]: URL ONLY split, license_key first field empty,
-  // IA concatenates license_url+append over that empty field.
-  StreamDesc s = base_hls();
-  DrmDesc d;
-  d.type = "widevine";
-  s.drm = d;
-  const std::string kLicUrl = "inputstream.adaptive.license_url";
-  const std::string kLicAppend = "inputstream.adaptive.license_url_append";
-  const std::string kLicKey = "inputstream.adaptive.license_key";
-
-  // Boundary 1023: single pipe prop, no split, no diagnostic.
-  d.licenseUrl = std::string(1023, 'u');
-  s.drm = d;
-  const TranslatedStream r1023 = translate(s, Target::Omega);
-  CHECK(prop(r1023, kLicKey) != nullptr);
-  CHECK(prop_or(r1023, kLicKey).size() == 1023);
-  CHECK(prop(r1023, kLicUrl) == nullptr);
-  CHECK(prop(r1023, kLicAppend) == nullptr);
-  CHECK(!has_note(r1023.diagnostics, "license_url_long"));
-
-  // Boundary 1024: split 1023 + 1, license_key = "|" (empty url field).
-  d.licenseUrl = std::string(1024, 'u');
-  s.drm = d;
-  const TranslatedStream r1024 = translate(s, Target::Omega);
-  CHECK_STR(prop_or(r1024, kLicKey), "|");
-  CHECK(prop_or(r1024, kLicUrl).size() == 1023);
-  CHECK_STR(prop_or(r1024, kLicAppend), "u");
-  CHECK_STR(prop_or(r1024, kLicUrl) + prop_or(r1024, kLicAppend), d.licenseUrl);
-  CHECK(has_note(r1024.diagnostics, "license_url_long"));
-  CHECK(!has_note(r1024.diagnostics, "license_url_too_long"));
-
-  // Boundary 1025: split 1023 + 2.
-  d.licenseUrl = std::string(1025, 'u');
-  s.drm = d;
-  const TranslatedStream r1025 = translate(s, Target::Omega);
-  CHECK(prop_or(r1025, kLicUrl).size() == 1023);
-  CHECK(prop_or(r1025, kLicAppend).size() == 2);
-  CHECK_STR(prop_or(r1025, kLicUrl) + prop_or(r1025, kLicAppend), d.licenseUrl);
-
-  // Headers-bearing long URL: URL split only; headers stay in
-  // license_key after the empty first field.
-  d.licenseUrl = std::string(1100, 'u');
-  d.licenseHeaders = {{"Authorization", "Bearer a&b"}};
-  s.drm = d;
-  const TranslatedStream rh = translate(s, Target::Omega);
-  CHECK_STR(prop_or(rh, kLicKey), "|Authorization=Bearer%20a%26b|R{SSM}|R");
-  CHECK(prop_or(rh, kLicUrl).size() == 1023);
-  CHECK(prop_or(rh, kLicAppend).size() == 77);
-  CHECK_STR(prop_or(rh, kLicUrl) + prop_or(rh, kLicAppend), d.licenseUrl);
-  CHECK_STR(prop_or(rh, "inputstream.adaptive.license_type"), "com.widevine.alpha");
-  CHECK(prop(rh, "inputstream.adaptive.drm_legacy") == nullptr); // single-form
-  CHECK(has_note(rh.diagnostics, "license_url_long"));
-
-  // Largest fittable split: 2046 = 1023 + 1023.
-  d.licenseHeaders.clear();
-  d.licenseUrl = std::string(2046, 'u');
-  s.drm = d;
-  const TranslatedStream r2046 = translate(s, Target::Omega);
-  CHECK(prop_or(r2046, kLicAppend).size() == 1023);
-  CHECK(!has_note(r2046.diagnostics, "license_url_too_long"));
-
-  // Append would exceed 1023 (2047, and >2048): too_long + plain
-  // fallback — no adaptive/license props, never silent overflow.
-  for (const std::size_t n : {std::size_t(2047), std::size_t(2100)})
-  {
-    d.licenseUrl = std::string(n, 'u');
-    s.drm = d;
-    const TranslatedStream rt = translate(s, Target::Omega);
-    CHECK(has_note(rt.diagnostics, "license_url_long"));
-    CHECK(has_note(rt.diagnostics, "license_url_too_long"));
-    CHECK(prop(rt, "inputstream") == nullptr);
-    CHECK(prop(rt, kLicKey) == nullptr);
-    CHECK(prop(rt, kLicUrl) == nullptr);
-    CHECK_STR(prop_or(rt, "streamurl"), s.url); // plain fallback
-  }
-
-  // Clearkey long URL: drm_legacy split form (empty url field),
-  // license_url props carry the URL; still no license_key.
-  DrmDesc ck;
-  ck.type = "clearkey";
-  ck.licenseUrl = std::string(1100, 'c');
-  ck.licenseHeaders = {{"X-Key", "v=1"}};
-  s.drm = ck;
-  const TranslatedStream rck = translate(s, Target::Omega);
-  CHECK_STR(prop_or(rck, "inputstream.adaptive.drm_legacy"),
-            "org.w3.clearkey||X-Key=v%3D1");
-  CHECK(prop(rck, kLicKey) == nullptr);
-  CHECK(prop_or(rck, kLicUrl).size() == 1023);
-  CHECK(prop_or(rck, kLicAppend).size() == 77);
-  CHECK_STR(prop_or(rck, kLicUrl) + prop_or(rck, kLicAppend), ck.licenseUrl);
-  CHECK(has_note(rck.diagnostics, "license_url_long"));
-
-  // ...emit in full on Piers (no split, no diagnostics).
-  d.licenseHeaders.clear();
-  d.licenseUrl = std::string(1100, 'u');
-  s.drm = d;
-  const TranslatedStream rp = translate(s, Target::Piers);
-  const std::string json = prop_or(rp, "inputstream.adaptive.drm");
-  CHECK(json.find(d.licenseUrl) != std::string::npos);
-  CHECK(prop(rp, kLicUrl) == nullptr);
-  CHECK(!has_note(rp.diagnostics, "license_url_long"));
-}
-
-const char* kChannelsJson = R"JSON([
- {"uid":1001,"number":"6001","name":"TS One","logo":"http://img/ts.png",
-  "group":"News","groups":["News","Live"],
-  "stream_url":"http://mirror.invalid/wrong.ts",
-  "stream":{"kind":"ts","url":"http://coax:7780/stream/ts.uuid.ts","is_realtime":true}},
- {"uid":1002,"number":"2.1","name":"HLS One","logo":"",
-  "group":"Sports","groups":["Sports"],
-  "stream_url":"http://coax:7780/stream/hls.m3u8",
-  "stream":{"kind":"hls","url":"http://coax:7780/stream/hls.m3u8","is_realtime":false,
-    "headers":{"User-Agent":"Coax PVR/1.0","X-Token":"a&b=c"}}},
- {"uid":1000000005,"number":"","name":"DRM One","logo":"",
-  "group":"Movies",
-  "stream_url":"http://coax:7780/stream/drm.m3u8",
-  "stream":{"kind":"hls","url":"http://coax:7780/stream/drm.m3u8","is_realtime":true,
-    "drm":{"type":"widevine","key_system":"com.widevine.alpha",
-     "license_url":"https://license.example/acquire",
-     "license_headers":{"Authorization":"Bearer a&b","X-Key":"v=1"},
-     "use_http_get":true,"server_certificate":"CERTDATA","init_data":"INITB64",
-     "priority":7,"force_single_session":true}}},
- {"uid":1004,"number":"2.10","name":"Mystery","logo":"","group":"Misc",
-  "stream_url":"http://coax:7780/stream/mystery",
-  "stream":{"kind":"dash-weird","url":"http://coax:7780/stream/mystery"}},
- {"uid":1005,"number":"7","name":"Mirror Only","logo":"","group":"Misc",
-  "stream_url":"http://coax:7780/stream/mirror.ts"}
-])JSON";
-
 void test_parse_channels()
 {
-  ParseDiagnostics diag;
-  const std::vector<ChannelDesc> ch = parse_channels_json(kChannelsJson, diag);
-  CHECK(ch.size() == 5);
-  if (ch.size() != 5)
-    return;
-
-  CHECK(ch[0].uid == 1001);
-  CHECK_STR(ch[0].number, "6001");
-  CHECK(ch[0].groups.size() == 2);
-  CHECK(ch[0].stream.kind == StreamKind::Ts);
-  // stream.url authoritative over the (deliberately wrong) mirror.
-  CHECK_STR(ch[0].stream.url, "http://coax:7780/stream/ts.uuid.ts");
-  CHECK(ch[0].stream.isRealtime);
-  CHECK(ch[0].stream.headers.empty());
-
-  CHECK(ch[1].stream.kind == StreamKind::Hls);
-  CHECK(!ch[1].stream.isRealtime);
-  CHECK(ch[1].stream.headers.size() == 2);
-  CHECK_STR(ch[1].stream.headers.at("X-Token"), "a&b=c");
-
-  CHECK(ch[2].uid == 1000000005u); // game-pool uid >= 1e9 fits uint32
-  CHECK_STR(ch[2].number, "");
-  CHECK(ch[2].groups.size() == 1 && ch[2].groups[0] == "Movies"); // from "group"
-  CHECK(ch[2].stream.drm.has_value());
-  if (ch[2].stream.drm)
+  const ChannelDesc ts = fixture_channel("channel-ts.json");
+  CHECK(ts.uid == 1);
+  CHECK_STR(ts.number, "2.1");
+  CHECK_STR(ts.name, "Raccoon Network HD");
+  CHECK_STR(ts.logo, "http://logo/1.png");
+  CHECK(ts.groups == std::vector<std::string>{"News"});
+  CHECK(ts.streams.size() == 1);
+  if (ts.streams.size() == 1)
   {
-    const DrmDesc& d = *ch[2].stream.drm;
-    CHECK_STR(d.type, "widevine");
-    CHECK_STR(d.keySystem, "com.widevine.alpha");
-    CHECK_STR(d.licenseUrl, "https://license.example/acquire");
-    CHECK(d.licenseHeaders.size() == 2);
-    CHECK(d.useHttpGet);
-    CHECK(d.serverCert.has_value() && *d.serverCert == "CERTDATA");
-    CHECK(d.initData.has_value() && *d.initData == "INITB64");
-    CHECK(d.priority == 7);
-    CHECK(d.forceSingleSession);
+    CHECK(ts.streams[0].kind == StreamKind::Ts);
+    CHECK_STR(ts.streams[0].url, "http://coax:7780/stream/u1.ts");
+    CHECK(ts.streams[0].isRealtime);
+    CHECK(!ts.streams[0].encrypted);
   }
+  CHECK(fixture_channel("channel-hls.json").streams.at(0).kind == StreamKind::Hls);
+  CHECK(fixture_channel("channel-unplayable.json").streams.empty()); // listed all the same
 
-  CHECK(ch[3].stream.kind == StreamKind::Unknown); // unknown kind retained as Unknown
-  CHECK_STR(ch[3].stream.url, "http://coax:7780/stream/mystery"); // url retained
-  CHECK(!ch[3].stream.isRealtime); // absent -> false default
-  CHECK(has_note(diag.notes, "unknown_kind:dash-weird"));
+  const StreamDesc wv = fixture_channel("channel-widevine.json").streams.at(0);
+  CHECK(wv.encrypted);
+  CHECK_STR(wv.url, "");
+  CHECK_STR(wv.drm.type, "widevine");
+  CHECK_STR(wv.drm.keySystem, "com.widevine.alpha");
+  CHECK_STR(wv.drm.manifestUrl, "http://coax:7780/client/v1/drm/3/widevine/manifest");
+  CHECK_STR(wv.drm.licenseUrl, "http://coax:7780/client/v1/drm/3/widevine/license");
+  const StreamDesc fp = fixture_channel("channel-fairplay.json").streams.at(0);
+  CHECK_STR(fp.drm.certificateUrl, "http://coax:7780/client/v1/drm/3/fairplay/certificate");
+  CHECK_STR(fp.drm.serverCert, "Q0VSVA==");
+  CHECK_STR(fp.drm.contentId, "asset-1");
 
-  // Mirror used only because "stream" is absent.
-  CHECK(ch[4].stream.kind == StreamKind::Unknown);
-  CHECK_STR(ch[4].stream.url, "http://coax:7780/stream/mirror.ts");
-  CHECK(has_note(diag.notes, "stream_absent_using_mirror"));
+  // coax's own addresses are pointed at the address this client uses.
+  const std::string away = "https://tunnel.example";
+  CHECK_STR(fixture_channel("channel-ts.json", away).streams.at(0).url,
+            "https://tunnel.example/stream/u1.ts");
+  const StreamDesc far = fixture_channel("channel-fairplay.json", away).streams.at(0);
+  CHECK_STR(far.drm.manifestUrl, "https://tunnel.example/client/v1/drm/3/fairplay/manifest");
+  CHECK_STR(far.drm.licenseUrl, "https://tunnel.example/client/v1/drm/3/fairplay/license");
+  CHECK_STR(far.drm.certificateUrl, "https://tunnel.example/client/v1/drm/3/fairplay/certificate");
+  std::string other = "https://cdn.example/live/stream/x.m3u8"; // /stream/ not at the start
+  rewrite_to_base(other, "/stream/", away);
+  CHECK_STR(other, "https://cdn.example/live/stream/x.m3u8");
 
-  // End-to-end: parsed DRM stream translates like the direct fixture.
-  const TranslatedStream rp = translate(ch[2].stream, Target::Piers);
-  CHECK(prop_or(rp, "inputstream.adaptive.drm").find("INITB64") != std::string::npos);
-
-  // Malformed / wrong shapes -> empty + diagnostic, never an exception.
+  // Malformed / wrong shapes: empty and failed, never an exception.
   ParseDiagnostics bad;
   CHECK(parse_channels_json("{not json", bad).empty());
-  CHECK(has_note(bad.notes, "malformed_json"));
+  CHECK(has_note(bad.notes, "malformed_json") && bad.failed);
   ParseDiagnostics bad2;
   CHECK(parse_channels_json("{\"a\":1}", bad2).empty());
-  CHECK(has_note(bad2.notes, "channels_not_array"));
+  CHECK(has_note(bad2.notes, "channels_not_array") && bad2.failed);
 
-  // Wrong-typed fields -> defaults + notes; good header entries kept.
-  // (Valid uid here so the entry is not uid-0-skipped; see below.)
-  const char* wrong = R"JSON([{"uid":4242,"number":5,"name":true,"logo":123,
-    "group":"G","groups":"notarray","stream_url":42,
-    "stream":{"kind":9,"url":false,"is_realtime":"yes",
-      "headers":{"Good":"ok","Bad":42},"extra_properties":{"x":"y"},"drm":"nope"}}])JSON";
-  ParseDiagnostics wdiag;
-  const std::vector<ChannelDesc> w = parse_channels_json(wrong, wdiag);
-  CHECK(w.size() == 1);
-  if (w.size() == 1)
+  // Wrong-typed fields: defaults and notes, the answer still counts.
+  ParseDiagnostics w;
+  const std::vector<ChannelDesc> odd = parse_channels_json(
+      R"JSON([{"uid":4242,"number":5,"name":true,"logo":null,"group":"G","groups":"x","new_key":1,
+        "streams":[7,{"kind":9,"url":false,"is_realtime":"yes"},{"kind":"hls","drm":"nope"},
+                   {"kind":"smoke","url":"http://x/y"}]},
+        {"uid":8,"streams":{}},{"uid":"oops"},{"name":"NoUid"},{"uid":0}])JSON", w);
+  CHECK(!w.failed);
+  CHECK(odd.size() == 2); // the three without a uid are skipped
+  CHECK(has_note(w.notes, "channel_uid_zero_skipped"));
+  CHECK(has_note(w.notes, "channel.logo_wrong_type"));
+  CHECK(has_note(w.notes, "channel.streams_nonobject_entry"));
+  CHECK(has_note(w.notes, "channel.streams_wrong_type"));
+  CHECK(has_note(w.notes, "unknown_kind:smoke"));
+  if (odd.size() == 2 && odd[0].streams.size() == 3)
   {
-    CHECK(w[0].uid == 4242);
-    CHECK_STR(w[0].number, "");
-    CHECK(w[0].stream.kind == StreamKind::Unknown);
-    CHECK_STR(w[0].stream.url, "");
-    CHECK(!w[0].stream.drm.has_value());
-    CHECK(w[0].stream.headers.size() == 1);
-    CHECK_STR(w[0].stream.headers.at("Good"), "ok");
-    CHECK_STR(w[0].stream.extraProperties.at("x"), "y");
-    CHECK(w[0].groups.size() == 1 && w[0].groups[0] == "G");
+    CHECK(odd[0].groups == std::vector<std::string>{"G"});
+    CHECK(odd[0].streams[0].kind == StreamKind::Unknown);
+    CHECK(odd[0].streams[1].encrypted); // never taken for a clear stream
+    CHECK(odd[1].streams.empty());
   }
-  CHECK(has_note(wdiag.notes, "stream.kind_wrong_type"));
-  CHECK(has_note(wdiag.notes, "stream.drm_wrong_type"));
-
-  // Channels with uid 0 (wrong-typed, missing, or explicit 0) are
-  // SKIPPED with a note; valid neighbours are kept (B3 prep).
-  ParseDiagnostics sdiag;
-  const std::vector<ChannelDesc> skipped = parse_channels_json(
-      R"JSON([{"uid":"oops","name":"BadUid"},{"name":"NoUid"},
-              {"uid":0,"name":"Zero"},{"uid":77,"name":"Good"}])JSON",
-      sdiag);
-  CHECK(skipped.size() == 1);
-  if (skipped.size() == 1)
-    CHECK(skipped[0].uid == 77);
-  CHECK(has_note(sdiag.notes, "channel_uid_zero_skipped"));
-  CHECK(has_note(sdiag.notes, "channel.uid_wrong_type"));
+  else
+    CHECK(false);
 }
 
-void test_parse_epg_caps_lineups()
+void test_parse_epg_and_lineups()
 {
-  const char* epg = R"JSON([
-   {"epg_uid":11,"channel_uid":1001,"start":1765632000,"end":1765635600,
-    "title":"Show A","subtitle":"Sub A","plot":"Plot A","season":0,"episode":0,"year":0},
-   {"epg_uid":12,"channel_uid":1001,"start":1765635600,"end":1765639200,
-    "title":"Show B","subtitle":"","plot":"","season":3,"episode":5,"year":2026}
-  ])JSON";
   ParseDiagnostics diag;
-  const std::vector<EpgDesc> e = parse_epg_json(epg, diag);
-  CHECK(e.size() == 2);
-  if (e.size() == 2)
+  const std::vector<EpgDesc> e = parse_epg_json(fixture("epg.json"), diag);
+  CHECK(e.size() == 1 && diag.notes.empty());
+  if (e.size() == 1)
   {
-    CHECK(e[0].epgUid == 11 && e[0].channelUid == 1001);
-    CHECK(e[0].start == 1765632000 && e[0].end == 1765635600);
-    CHECK(e[0].season == 0 && e[0].episode == 0 && e[0].year == 0);
-    CHECK(e[1].season == 3 && e[1].episode == 5 && e[1].year == 2026);
-    CHECK_STR(e[0].subtitle, "Sub A");
+    CHECK(e[0].epgUid == 1134289772u && e[0].channelUid == 1);
+    CHECK(e[0].start == 1700000000 && e[0].end == 1700003600);
+    CHECK_STR(e[0].title, "News");
+    CHECK_STR(e[0].subtitle, "Morning");
+    CHECK_STR(e[0].plot, "The news");
+    CHECK(e[0].season == 1 && e[0].episode == 4 && e[0].year == 0);
   }
   ParseDiagnostics bad;
   CHECK(parse_epg_json("[{\"epg_uid\":1}", bad).empty());
-  CHECK(has_note(bad.notes, "malformed_json"));
-
-  // coax sends season/episode as ints: a string is a wrong type (note + 0),
-  // and a note about one field does not fail the whole answer.
-  ParseDiagnostics sdiag;
-  const std::vector<EpgDesc> se = parse_epg_json(
-      R"JSON([{"epg_uid":21,"channel_uid":1,"start":1,"end":2,"title":"A","season":"2","episode":"S04E09"}])JSON",
-      sdiag);
-  CHECK(se.size() == 1);
-  if (se.size() == 1)
-    CHECK(se[0].season == 0 && se[0].episode == 0);
-  CHECK(has_note(sdiag.notes, "epg.season_wrong_type"));
-  CHECK(has_note(sdiag.notes, "epg.episode_wrong_type"));
-  CHECK(!sdiag.failed);
-  CHECK(bad.failed); // malformed JSON above
+  CHECK(has_note(bad.notes, "malformed_json") && bad.failed);
+  ParseDiagnostics soft;
+  CHECK(parse_epg_json(R"JSON([{"epg_uid":21,"season":"2"}])JSON", soft).size() == 1);
+  CHECK(has_note(soft.notes, "epg.season_wrong_type") && !soft.failed);
   ParseDiagnostics shape;
-  CHECK(parse_epg_json("{}", shape).empty());
-  CHECK(shape.failed);
-
-  // Lineups with empty id are SKIPPED with a note (B3 prep).
-  ParseDiagnostics skdiag;
-  const std::vector<LineupDesc> sklu = parse_lineups_json(
-      R"JSON([{"id":"","name":"Empty"},{"name":"Missing"},{"id":"main","name":"Main","enabled":true}])JSON",
-      skdiag);
-  CHECK(sklu.size() == 1);
-  if (sklu.size() == 1)
-    CHECK_STR(sklu[0].id, "main");
-  CHECK(has_note(skdiag.notes, "lineup_empty_id_skipped"));
+  CHECK(parse_epg_json("{}", shape).empty() && shape.failed);
 
   ParseDiagnostics ldiag;
-  const std::vector<LineupDesc> lu = parse_lineups_json(
-      R"JSON([{"id":"main","name":"Main","enabled":true},{"id":"news","name":"News","enabled":false}])JSON",
-      ldiag);
-  CHECK(lu.size() == 2);
-  if (lu.size() == 2)
+  const std::vector<LineupDesc> lu = parse_lineups_json(fixture("lineups.json"), ldiag);
+  CHECK(lu.size() == 1 && ldiag.notes.empty());
+  if (lu.size() == 1)
   {
     CHECK_STR(lu[0].id, "main");
+    CHECK_STR(lu[0].name, "Main");
     CHECK(lu[0].enabled);
-    CHECK(!lu[1].enabled);
   }
-  // Unknown drm.type is retained verbatim by the parser (translator decides).
-  ParseDiagnostics ddiag;
-  const std::vector<ChannelDesc> u = parse_channels_json(
-      R"JSON([{"uid":9,"number":"9","name":"U","stream":{"kind":"hls","url":"http://x/y.m3u8","drm":{"type":"fairplay","license_url":"https://lic/x"}}}])JSON",
-      ddiag);
-  CHECK(u.size() == 1 && u[0].stream.drm.has_value());
-  if (u.size() == 1 && u[0].stream.drm)
-    CHECK_STR(u[0].stream.drm->type, "fairplay");
+  ParseDiagnostics skip;
+  CHECK(parse_lineups_json(R"JSON([{"id":""},{"id":"a","enabled":false}])JSON", skip).size() == 1);
+  CHECK(has_note(skip.notes, "lineup_empty_id_skipped"));
+}
+
+void test_client()
+{
+  FakeTransport t;
+  const std::string api = "GET " + kBase + "/client/v1";
+  t.answers[api + "/server"] = {200, fixture("server.json")};
+  t.answers[api + "/lineups"] = {200, fixture("lineups.json")};
+  t.answers[api + "/lineups/my%20tv/channels"] = {200, "[" + fixture("channel-ts.json") + "]"};
+  t.answers[api + "/lineups/my%20tv/epg?channel=1&start=10&end=20"] = {200, fixture("epg.json")};
+
+  CoaxClient client(kBase + "/", t); // trailing slash
+  CHECK_STR(client.server_version(), "1.3.0");
+  CHECK(client.lineups().size() == 1);
+  CHECK(client.channels("my tv").size() == 1);
+  CHECK(client.epg("my tv", 1, 10, 20).size() == 1);
+  CHECK(client.diagnostics().notes.empty() && !client.diagnostics().failed);
+
+  CHECK(client.channels("gone").empty());
+  CHECK(has_note(client.diagnostics().notes, "http_status:404") && client.diagnostics().failed);
+  const ParseDiagnostics snapshot = client.diagnostics();
+  CHECK(client.lineups().size() == 1); // a clean call starts clean
+  CHECK(client.diagnostics().notes.empty());
+  CHECK(has_note(snapshot.notes, "http_status:404")); // by value
+
+  t.throw_it = true;
+  CHECK(client.lineups().empty());
+  CHECK(has_note(client.diagnostics().notes, "transport_exception") && client.diagnostics().failed);
+  t.throw_it = false;
+  t.answers[api + "/lineups"] = {200, "{broken"};
+  CHECK(client.lineups().empty());
+  CHECK(client.diagnostics().failed);
+  t.answers[api + "/server"] = {200, "[]"};
+  CHECK_STR(client.server_version(), "");
+}
+
+// A session on `t` with a fixed clock; what it saved and told the user is kept.
+struct Desk
+{
+  explicit Desk(FakeTransport& t) : session(t)
+  {
+    session.save = [this](const SavedToken& s) { stored = s; };
+    session.log = [this](bool attention, const std::string& text) {
+      if (attention)
+        ++asked;
+      all += text + "\n";
+    };
+    session.now = [this] { return clock; };
+    session.deviceName = device_name("den");
+  }
+  std::time_t clock = 1000;
+  SavedToken stored;
+  int asked = 0;
+  std::string all;
+  Session session;
+};
+
+void allow_login(FakeTransport& t, const std::string& base = kBase)
+{
+  t.answers["POST " + base + "/client/v1/login"] = {200, fixture("login.json")};
+}
+
+void test_session_at_home()
+{
+  // No account: no header, no sign-in.
+  FakeTransport t;
+  t.answers["GET " + kBase + "/client/v1/lineups"] = {200, fixture("lineups.json")};
+  Desk d(t);
+  d.session.configure(kBase, "", "");
+  CHECK(CoaxClient(kBase, d.session).lineups().size() == 1);
+  CHECK(t.requests.size() == 1 && !t.requests[0].has_token());
+  // An account that coax does not ask for is not used either: a sign-in makes a device.
+  d.session.configure(kBase, "Sam", "secret");
+  CHECK(CoaxClient(kBase, d.session).lineups().size() == 1);
+  CHECK(t.requests.size() == 2 && !t.requests[1].has_token());
+
+  // Require sign-in at home: the user is told once what to fill in.
+  t.guard = kToken;
+  d.session.configure(kBase, "", "");
+  CoaxClient client(kBase, d.session);
+  client.lineups();
+  client.lineups();
+  CHECK(has_note(client.diagnostics().notes, "http_status:401"));
+  CHECK(t.count("/login") == 0);
+  CHECK(d.asked == 1);
+}
+
+void test_session_sign_in()
+{
+  FakeTransport t;
+  t.guard = kToken;
+  t.answers["GET " + kBase + "/client/v1/lineups"] = {200, fixture("lineups.json")};
+  allow_login(t);
+  Desk d(t);
+  d.session.configure(kBase + "/", "Sam", "se\"cret");
+  CoaxClient client(kBase, d.session);
+  CHECK(client.lineups().size() == 1); // 401, sign in, again
+  CHECK(t.requests.size() == 3);
+  CHECK(!t.requests[1].has_token());
+  CHECK_STR(t.requests[1].body, "{\"name\":\"Sam\",\"password\":\"se\\\"cret\","
+                                "\"device_name\":\"Kodi (den)\",\"kind\":\"tv\"}");
+  CHECK_STR(t.requests[1].headers.at("Content-Type"), "application/json");
+  CHECK_STR(t.requests[2].headers.at("Authorization"), "Bearer " + kToken);
+  client.lineups();
+  CHECK(t.count("/login") == 1); // the token lasts
+  CHECK_STR(d.stored.token, kToken);
+  CHECK_STR(d.stored.base, kBase);
+  CHECK(d.all.find(kToken) == std::string::npos && d.all.find("cret") == std::string::npos);
+
+  // The stored token is used after a restart, without a sign-in.
+  const SavedToken back = parse_saved_token(saved_token_json(d.stored));
+  CHECK(back.base == kBase && back.user == "Sam" && back.token == kToken);
+  CHECK(parse_saved_token("garbage").token.empty());
+  Desk again(t);
+  again.session.restore(back);
+  again.session.configure(kBase, "Sam", "se\"cret");
+  CHECK(CoaxClient(kBase, again.session).lineups().size() == 1);
+  CHECK(t.count("/login") == 1);
+
+  // Revoked: one new sign-in, and the request again.
+  t.guard = "newer";
+  t.answers["POST " + kBase + "/client/v1/login"] = {200, "{\"token\":\"newer\"}"};
+  CHECK(client.lineups().size() == 1);
+  CHECK(t.count("/login") == 2);
+  CHECK_STR(d.stored.token, "newer");
+
+  // coax answers 401 to a token it just gave: not a new device per request.
+  t.guard = "never";
+  client.lineups();
+  client.lineups();
+  CHECK(t.count("/login") == 3);
+}
+
+void test_session_refused()
+{
+  // A bad token and an account that no longer works: at home the request goes through without.
+  FakeTransport t;
+  Desk d(t);
+  d.session.restore({kBase, "Sam", "old"});
+  d.session.configure(kBase, "Sam", "wrong");
+  t.guard = "x";
+  t.answers["POST " + kBase + "/client/v1/login"] = {401, fixture("error.json")};
+  CoaxClient client(kBase, d.session);
+  client.lineups();
+  CHECK(t.requests.size() == 3); // with the token, sign-in, without
+  CHECK(!t.requests[2].has_token());
+  CHECK(d.stored.token.empty() && d.session.authorization(kBase).empty());
+  d.clock += 100000;
+  client.lineups();
+  CHECK(t.count("/login") == 1); // refused: not again until a setting changes
+  CHECK(d.asked == 1);
+  d.session.configure(kBase, "Sam", "wrong"); // saved, nothing changed
+  client.lineups();
+  CHECK(t.count("/login") == 1);
+
+  t.answers["POST " + kBase + "/client/v1/login"] = {403, "{}"};
+  d.session.configure(kBase, "Sam", "right");
+  client.lineups();
+  client.lineups();
+  CHECK(t.count("/login") == 2 && d.asked == 2);
+
+  // 429: 15 minutes. No answer: 30 seconds.
+  t.answers["POST " + kBase + "/client/v1/login"] = {429, "{}"};
+  d.session.configure(kBase, "Sam", "other");
+  client.lineups();
+  d.clock += 899;
+  client.lineups();
+  CHECK(t.count("/login") == 3);
+  t.answers["POST " + kBase + "/client/v1/login"] = {0, ""};
+  d.clock += 1;
+  client.lineups();
+  CHECK(t.count("/login") == 4);
+  d.clock += 29;
+  client.lineups();
+  CHECK(t.count("/login") == 4);
+  d.clock += 1;
+  client.lineups();
+  CHECK(t.count("/login") == 5);
+}
+
+void test_session_servers()
+{
+  const std::string other = "http://other:7780";
+  FakeTransport t;
+  t.guard = kToken;
+  allow_login(t);
+  Desk d(t);
+  // Found by mDNS (no typed server): no password, no stored token, whatever it answers.
+  d.session.restore({kBase, "Sam", kToken});
+  d.session.configure("", "Sam", "secret");
+  CoaxClient(other, d.session).lineups();
+  CHECK(t.count(other) == 1 && t.count(other + "/client/v1/login") == 0);
+  for (const Request& r : t.requests)
+    CHECK(!starts_with(r.url, other) || !r.has_token());
+  CHECK(d.asked == 1);
+  CHECK(!d.session.has_account(other));
+  CHECK(d.stored.token.empty());
+  // A host that only starts like the typed one is another host.
+  d.session.configure(kBase, "Sam", "secret");
+  CoaxClient(kBase + "1", d.session).lineups();
+  CHECK(!t.requests.back().has_token() && t.count("/login") == 0);
+
+  // From A to B: A's token is signed out at A, once, and B never sees it.
+  t.requests.clear();
+  CoaxClient(kBase, d.session).lineups();
+  CHECK_STR(d.session.authorization(kBase), "Bearer " + kToken);
+  d.session.configure(other, "Sam", "secret");
+  CHECK(d.session.authorization(kBase).empty() && d.session.authorization(other).empty());
+  CHECK(d.stored.token.empty());
+  t.requests.clear();
+  CoaxClient(other, d.session).lineups();
+  CoaxClient(other, d.session).lineups();
+  CHECK_STR(t.requests[0].url, kBase + "/client/v1/logout");
+  CHECK_STR(t.requests[0].headers.at("Authorization"), "Bearer " + kToken);
+  CHECK(t.count("/logout") == 1);
+  for (const Request& r : t.requests)
+    CHECK(!starts_with(r.url, other) || !r.has_token());
+
+  CHECK_STR(device_name(""), "Kodi");
+  CHECK_STR(device_name(std::string(57, 'a')), "Kodi (" + std::string(57, 'a') + ")");
+  CHECK_STR(device_name(std::string(56, 'a') + "\xC3\xA9"), "Kodi (" + std::string(56, 'a') + ")");
+}
+
+const Player kOmega{Target::Omega, false, true};
+const Player kPiers{Target::Piers, false, true};
+const Player kPiersApple{Target::Piers, true, true};
+
+void test_play_clear()
+{
+  FakeTransport t;
+  Desk d(t);
+  d.session.configure(kBase, "", "");
+  // At home without an account: the address as it is, and no request.
+  for (const Player& p : {kOmega, kPiers})
+  {
+    const TranslatedStream ts = play(fixture_channel("channel-ts.json"), kBase, d.session, p);
+    CHECK(ts.properties == (std::map<std::string, std::string>{
+                               {"streamurl", "http://coax:7780/stream/u1.ts"},
+                               {"mimetype", "video/mp2t"},
+                               {"isrealtimestream", "true"}}));
+    const TranslatedStream hls = play(fixture_channel("channel-hls.json"), kBase, d.session, p);
+    CHECK(hls.properties == (std::map<std::string, std::string>{
+                                {"streamurl", "http://coax:7780/stream/u4.m3u8"},
+                                {"mimetype", "application/x-mpegURL"},
+                                {"inputstream", "inputstream.adaptive"},
+                                {"isrealtimestream", "true"}}));
+  }
+  CHECK(t.requests.empty());
+  CHECK(play(fixture_channel("channel-unplayable.json"), kBase, d.session, kOmega).properties.empty());
+
+  // An account at home that coax did not ask for: 400, and the address as it is.
+  const std::string media = "GET " + kBase + "/client/v1/channels/4/media-token";
+  t.answers[media] = {400, "{}"};
+  d.session.configure(kBase, "Sam", "secret");
+  CHECK_STR(prop_or(play(fixture_channel("channel-hls.json"), kBase, d.session, kOmega), "streamurl"),
+            "http://coax:7780/stream/u4.m3u8");
+
+  // Away: signs in, asks for the media token, and the lasting token is in no property.
+  t.guard = kToken;
+  allow_login(t);
+  t.answers[media] = {200, fixture("media-token.json")};
+  const TranslatedStream away = play(fixture_channel("channel-hls.json"), kBase, d.session, kPiers);
+  CHECK_STR(prop_or(away, "streamurl"), "http://coax:7780/stream/u4.m3u8?t=" + kMedia);
+  for (const auto& kv : away.properties)
+    CHECK(kv.second.find(kToken) == std::string::npos);
+  t.answers[media] = {503, "{}"};
+  const TranslatedStream none = play(fixture_channel("channel-hls.json"), kBase, d.session, kPiers);
+  CHECK(none.properties.empty() && has_note(none.diagnostics, "media_token_http_status:503"));
+
+  ChannelDesc odd = fixture_channel("channel-hls.json");
+  odd.streams[0].kind = StreamKind::Unknown;
+  CHECK(has_note(play(odd, kBase, d.session, kOmega).diagnostics, "unknown_kind"));
+}
+
+void test_play_widevine()
+{
+  const ChannelDesc channel = fixture_channel("channel-widevine.json");
+  const std::string manifest = "GET " + kBase + "/client/v1/drm/3/widevine/manifest";
+  const std::string license = kBase + "/client/v1/drm/3/widevine/license";
+  FakeTransport t;
+  t.answers[manifest] = {302, "", kSource};
+  Desk d(t);
+  d.session.configure(kBase, "", "");
+  // At home: no Authorization, and always four license fields.
+  const TranslatedStream home = play(channel, kBase, d.session, kOmega);
+  CHECK(home.properties == (std::map<std::string, std::string>{
+                               {"streamurl", kSource},
+                               {"mimetype", "application/x-mpegURL"},
+                               {"inputstream", "inputstream.adaptive"},
+                               {"isrealtimestream", "true"},
+                               {"inputstream.adaptive.license_type", "com.widevine.alpha"},
+                               {"inputstream.adaptive.license_key",
+                                license + "|Content-Type=application%2Foctet-stream|R{SSM}|R"}}));
+
+  t.guard = kToken;
+  allow_login(t);
+  d.session.configure(kBase, "Sam", "secret");
+  const TranslatedStream omega = play(channel, kBase, d.session, kOmega);
+  CHECK_STR(prop_or(omega, "inputstream.adaptive.license_key"),
+            license + "|Authorization=Bearer%20" + kToken +
+                "&Content-Type=application%2Foctet-stream|R{SSM}|R");
+  CHECK_STR(prop_or(omega, "streamurl"), kSource); // the source gets no token
+  CHECK(prop(omega, "inputstream.adaptive.stream_headers") == nullptr);
+  const TranslatedStream piers = play(channel, kBase, d.session, kPiers);
+  CHECK_STR(prop_or(piers, "inputstream.adaptive.drm"),
+            "{\"com.widevine.alpha\":{\"force_single_session\":false,"
+            "\"persistent_storage\":false,\"secure_decoder\":false,"
+            "\"pre_init_data\":\"\",\"priority\":0,\"license\":{"
+            "\"server_url\":\"" + license + "\",\"use_http_get_request\":false,"
+            "\"req_headers\":\"Authorization=Bearer%20" + kToken +
+            "&Content-Type=application%2Foctet-stream\","
+            "\"req_params\":\"\",\"req_data\":\"\",\"wrapper\":\"\",\"unwrapper\":\"\","
+            "\"unwrapper_params\":{},\"keyids\":{}}}}");
+  CHECK(prop(piers, "inputstream.adaptive.license_key") == nullptr);
+  ChannelDesc dash = channel;
+  dash.streams[0].kind = StreamKind::Dash;
+  CHECK_STR(prop_or(play(dash, kBase, d.session, kPiers), "mimetype"), "application/dash+xml");
+
+  // What fails before the play moves on to the next stream.
+  ChannelDesc both = channel;
+  both.streams.push_back(fixture_channel("channel-ts.json").streams.at(0));
+  both.uid = 1;
+  t.answers["GET " + kBase + "/client/v1/channels/1/media-token"] = {200, fixture("media-token.json")};
+  CHECK_STR(prop_or(play(both, kBase, d.session, kOmega), "streamurl"), kSource);
+  for (const HttpResponse& bad :
+       {HttpResponse{404, "{}"}, HttpResponse{502, "{}"}, HttpResponse{0, ""},
+        HttpResponse{200, "#EXTM3U"}, HttpResponse{302, "", "file:///etc/x"},
+        HttpResponse{302, "", "https://cdn.example/" + std::string(1100, 'u')}})
+  {
+    t.answers[manifest] = bad;
+    const TranslatedStream next = play(both, kBase, d.session, kOmega);
+    CHECK_STR(prop_or(next, "mimetype"), "video/mp2t");
+    CHECK(next.diagnostics.size() == 1);
+    CHECK(!has_note(next.diagnostics, "cdn.example"));
+  }
+  // The last of those is only too long for Omega.
+  CHECK(has_note(play(channel, kBase, d.session, kOmega).diagnostics, "value_too_long:streamurl"));
+  CHECK(!play(channel, kBase, d.session, kPiers).properties.empty());
+
+  // No CDM found: Widevine last, not never.
+  t.answers[manifest] = {302, "", kSource};
+  Player noCdm = kOmega;
+  noCdm.widevine = false;
+  CHECK_STR(prop_or(play(both, kBase, d.session, noCdm), "mimetype"), "video/mp2t");
+  CHECK_STR(prop_or(play(channel, kBase, d.session, noCdm), "streamurl"), kSource);
+
+  // A license address that is not coax's would get the token: not played.
+  ChannelDesc foreign = channel;
+  foreign.streams[0].drm.licenseUrl = "https://evil.example/client/v1/drm/3/widevine/license";
+  CHECK(has_note(play(foreign, kBase, d.session, kOmega).diagnostics, "drm_incomplete"));
+  foreign.streams[0].drm.type = "playready";
+  CHECK(has_note(play(foreign, kBase, d.session, kOmega).diagnostics, "unknown_drm_type"));
+}
+
+void test_play_fairplay()
+{
+  ChannelDesc channel = fixture_channel("channel-fairplay.json");
+  const std::string relay = kBase + "/client/v1/drm/3/fairplay/";
+  FakeTransport t;
+  t.answers["GET " + relay + "manifest"] = {302, "", kSource};
+  t.answers["GET " + relay + "certificate"] = {200, std::string("\x00\xFF\x10\x80", 4)};
+  Desk d(t);
+  d.session.configure(kBase, "", "");
+  const std::string head = "{\"com.apple.fps\":{\"license\":{\"server_url\":\"" + relay +
+                           "license\",\"server_certificate\":\"";
+  const std::string tail = "\",\"req_headers\":\"Content-Type=application%2Foctet-stream\","
+                           "\"content_id\":\"asset-1\"}}}";
+  const TranslatedStream r = play(channel, kBase, d.session, kPiersApple);
+  CHECK(r.properties == (std::map<std::string, std::string>{
+                            {"streamurl", kSource},
+                            {"mimetype", "application/x-mpegURL"},
+                            {"isrealtimestream", "true"},
+                            {"avplayer.drm", head + "Q0VSVA==" + tail}}));
+  CHECK(t.requests.size() == 1); // the certificate was inline
+  channel.streams[0].drm.serverCert.clear();
+  CHECK_STR(prop_or(play(channel, kBase, d.session, kPiersApple), "avplayer.drm"),
+            head + "AP8QgA==" + tail);
+  t.answers.erase("GET " + relay + "certificate");
+  CHECK(has_note(play(channel, kBase, d.session, kPiersApple).diagnostics,
+                 "certificate_http_status:404"));
+  CHECK(has_note(play(channel, kBase, d.session, kPiers).diagnostics, "fairplay_unsupported"));
+  CHECK(has_note(play(channel, kBase, d.session, kOmega).diagnostics, "fairplay_unsupported"));
+
+  CHECK_STR(base64_encode(""), "");
+  CHECK_STR(base64_encode("f"), "Zg==");
+  CHECK_STR(base64_encode("fo"), "Zm8=");
+  CHECK_STR(base64_encode("foo"), "Zm9v");
 }
 
 void test_mdns()
@@ -905,7 +703,7 @@ void test_mdns()
   CHECK(q[5] == 1 && q[7] == 0);
   CHECK(q.find(std::string("\x05_coax\x04_tcp\x05local\0", 18)) != std::string::npos);
 
-  // Build a response with one TXT record: url=http://192.168.1.5:7780 and path=/pvr/v1.
+  // Build a response with one TXT record: url, client and id.
   auto u16 = [](std::string& out, unsigned v) {
     out.push_back(static_cast<char>((v >> 8) & 0xFF));
     out.push_back(static_cast<char>(v & 0xFF));
@@ -935,7 +733,9 @@ void test_mdns()
   u16(ans, 0); u16(ans, 120);
   std::string rdata;
   txt(rdata, "url=http://192.168.1.5:7780");
-  txt(rdata, "path=/pvr/v1");
+  txt(rdata, "client=/client/v1");
+  txt(rdata, "id=0b7c1f5e-3f0a-4c56-9a55-2f1c8d7e6a10");
+  txt(rdata, "name=Coax raccoon-den");
   u16(ans, static_cast<unsigned>(rdata.size()));
   ans += rdata;
 
@@ -974,177 +774,23 @@ void test_mdns()
   CHECK(mdns_urls(loop).empty());
 }
 
-struct FakeTransport : ITransport
-{
-  std::map<std::string, HttpResponse> by_suffix;
-  HttpResponse fallback{200, "[]"};
-  bool throw_it = false;
-  std::string last_url;
-  std::map<std::string, std::string> last_headers;
-
-  HttpResponse get(const std::string& url,
-                   const std::map<std::string, std::string>& headers) override
-  {
-    last_url = url;
-    last_headers = headers;
-    if (throw_it)
-      throw std::runtime_error("boom");
-    for (const auto& kv : by_suffix)
-    {
-      const std::string& suf = kv.first;
-      if (url.size() >= suf.size() && url.compare(url.size() - suf.size(), suf.size(), suf) == 0)
-        return kv.second;
-    }
-    return fallback;
-  }
-};
-
-void test_client()
-{
-  // Exact-URL keys (suffix "/pvr/v1/lineups" would also match the
-  // channels/epg URLs, so the fake is keyed by full URL here).
-  FakeTransport exact;
-  exact.by_suffix["http://coax:7780/pvr/v1/lineups/main/channels"] =
-      HttpResponse{200, kChannelsJson};
-  exact.by_suffix["http://coax:7780/pvr/v1/lineups"] =
-      HttpResponse{200, R"JSON([{"id":"main","name":"Main","enabled":true}])JSON"};
-  exact.by_suffix["http://coax:7780/pvr/v1/lineups/main/epg?channel=1001&start=10&end=20"] =
-      HttpResponse{200, "[]"};
-
-  CoaxClient client("http://coax:7780/", exact); // trailing slash normalized
-  const std::vector<ChannelDesc> ch = client.channels("main");
-  CHECK(ch.size() == 5);
-  CHECK_STR(exact.last_url, "http://coax:7780/pvr/v1/lineups/main/channels");
-
-  const std::vector<LineupDesc> lu = client.lineups();
-  CHECK(lu.size() == 1);
-  CHECK_STR(exact.last_url, "http://coax:7780/pvr/v1/lineups");
-
-  CHECK(client.diagnostics().notes.empty());
-  CHECK(!client.diagnostics().failed);
-
-  const std::vector<EpgDesc> e = client.epg("main", 1001, 10, 20);
-  CHECK(e.empty());
-  CHECK_STR(exact.last_url,
-            "http://coax:7780/pvr/v1/lineups/main/epg?channel=1001&start=10&end=20");
-
-  // HTTP error -> empty + diagnostic; next clean call resets diagnostics.
-  exact.by_suffix["http://coax:7780/pvr/v1/lineups/gone/channels"] =
-      HttpResponse{404, "not json at all"};
-  CHECK(client.channels("gone").empty());
-  CHECK(has_note(client.diagnostics().notes, "http_status:404"));
-  CHECK(client.diagnostics().failed);
-  CHECK(client.channels("main").size() == 5);
-  CHECK(!has_note(client.diagnostics().notes, "http_status"));
-
-  // Transport exception -> empty + diagnostic, nothing escapes.
-  exact.throw_it = true;
-  CHECK(client.channels("main").empty());
-  CHECK(has_note(client.diagnostics().notes, "transport_exception"));
-  CHECK(client.diagnostics().failed);
-
-  // Malformed body with HTTP 200 -> empty + parse diagnostic.
-  exact.throw_it = false;
-  exact.by_suffix["http://coax:7780/pvr/v1/lineups/main/channels"] =
-      HttpResponse{200, "{broken"};
-  CHECK(client.channels("main").empty());
-  CHECK(has_note(client.diagnostics().notes, "malformed_json"));
-  CHECK(client.diagnostics().failed);
-
-  // diagnostics() is BY VALUE: a held snapshot is unaffected by the
-  // next call (per-call reset still applies to the/client's copy).
-  const ParseDiagnostics snap = client.diagnostics();
-  CHECK(has_note(snap.notes, "malformed_json"));
-  exact.by_suffix["http://coax:7780/pvr/v1/lineups/main/channels"] =
-      HttpResponse{200, kChannelsJson};
-  CHECK(client.channels("main").size() == 5);
-  CHECK(has_note(snap.notes, "malformed_json")); // snapshot unchanged
-  CHECK(!has_note(client.diagnostics().notes, "malformed_json"));
-
-  // A note about one field (a null logo) is not a failed fetch: the
-  // adapter keeps the server and the channel cache.
-  exact.by_suffix["http://coax:7780/pvr/v1/lineups/soft/channels"] = HttpResponse{
-      200, R"JSON([{"uid":1,"number":"1","name":"A","logo":null,"stream":{"kind":"ts","url":"http://c/stream/a.ts"}}])JSON"};
-  CHECK(client.channels("soft").size() == 1);
-  CHECK(has_note(client.diagnostics().notes, "channel.logo_wrong_type"));
-  CHECK(!client.diagnostics().failed);
-}
-
-void test_session_and_stream_urls()
-{
-  CHECK_STR(strip_trailing_slashes("http://coax:7780//"), "http://coax:7780");
-  CHECK_STR(json_escape("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
-
-  CHECK_STR(session_cookie_from_headers(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                "SET-COOKIE:  coax_session=abc123; Path=/; HttpOnly\r\n\r\n"),
-            "coax_session=abc123");
-  CHECK_STR(session_cookie_from_headers("Set-Cookie: other=1\r\nSet-Cookie: coax_session=z\n"),
-            "coax_session=z");
-  CHECK_STR(session_cookie_from_headers("Set-Cookie: other=1; coax_session=no\r\n"), "");
-  CHECK_STR(session_cookie_from_headers(""), "");
-
-  const std::string base = "https://tunnel.example";
-  // coax's own stream: pointed at the address this client uses, and it may carry the cookie.
-  StreamDesc own = base_ts();
-  CHECK(rewrite_stream_url(own, base));
-  CHECK_STR(own.url, "https://tunnel.example/stream/abc.ts");
-  CHECK(is_own_stream(own, base));
-
-  // A provider URL with /stream/ in the middle: no rewrite, no cookie.
-  StreamDesc provider = base_hls();
-  provider.url = "https://cdn.example/live/stream/x.m3u8";
-  CHECK(!rewrite_stream_url(provider, base));
-  CHECK_STR(provider.url, "https://cdn.example/live/stream/x.m3u8");
-  CHECK(!is_own_stream(provider, base));
-
-  // A DRM manifest whose path starts with /stream/ is the provider's: untouched.
-  StreamDesc drm = base_hls();
-  drm.url = "https://cdn.example/stream/x.mpd";
-  drm.drm = full_drm();
-  CHECK(!rewrite_stream_url(drm, base));
-  CHECK_STR(drm.url, "https://cdn.example/stream/x.mpd");
-  drm.url = base + "/stream/x.mpd";
-  CHECK(!is_own_stream(drm, base));
-
-  // Another host that only starts like the base, and an empty base.
-  StreamDesc lookalike = base_ts();
-  lookalike.url = "https://tunnel.example.evil/stream/a.ts";
-  CHECK(!is_own_stream(lookalike, base));
-  CHECK(!is_own_stream(own, ""));
-  CHECK(!rewrite_stream_url(own, ""));
-}
-
-void test_translate_value_too_long()
-{
-  // Omega cuts any property value at 1024 bytes: say which, never silently.
-  StreamDesc s = base_hls();
-  s.url = "https://cdn.example/" + std::string(1100, 'u') + ".m3u8";
-  const TranslatedStream omega = translate(s, Target::Omega);
-  CHECK(has_note(omega.diagnostics, "value_too_long:streamurl"));
-  CHECK(!has_note(translate(s, Target::Piers).diagnostics, "value_too_long"));
-  CHECK(!has_note(translate(base_hls(), Target::Omega).diagnostics, "value_too_long"));
-}
-
 } // namespace
 
 int main()
 {
   test_header_encoder();
   test_parse_number();
-  test_translate_ts();
-  test_translate_hls_clear();
-  test_translate_drm_full();
-  test_translate_drm_variants();
-  test_translate_dash_and_fairplay();
-  test_translate_fallbacks_and_overrides();
-  test_translate_long_license();
   test_parse_channels();
-  test_parse_epg_caps_lineups();
+  test_parse_epg_and_lineups();
   test_client();
+  test_session_at_home();
+  test_session_sign_in();
+  test_session_refused();
+  test_session_servers();
+  test_play_clear();
+  test_play_widevine();
+  test_play_fairplay();
   test_mdns();
-  test_session_and_stream_urls();
-  test_translate_value_too_long();
 
   std::cout << "test_core: " << g_checks << " checks, " << g_failures
             << " failures\n";

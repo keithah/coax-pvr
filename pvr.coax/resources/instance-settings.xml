@@ -3,8 +3,8 @@
   Per-instance settings (iptvsimple pattern, Plan B B0/B5):
   one addon instance per coax lineup. Leave server_url and lineup_id
   empty for automatic LAN discovery (_coax._tcp.local mDNS, first
-  lineup), or set them for a remote coax through the Cloudflare Tunnel
-  with username + password.
+  lineup). The username and password are used when coax asks for a
+  sign-in, and need the server_url.
 
   Filename verdict (resolved 2026-12-14 from xbmc source, both
   majors — NOT a guess, and the two names are NOT aliases):
@@ -67,7 +67,7 @@
           <control type="edit" format="string" />
         </setting>
 
-        <!-- Remote coax account (Cloudflare Tunnel): used to sign in at /api/auth/login -->
+        <!-- coax account, used when coax asks for a sign-in -->
         <setting id="username" type="string" label="30014" help="30604">
           <level>0</level>
           <default></default>

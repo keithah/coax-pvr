@@ -7,8 +7,6 @@
 #include <curl/curl.h>
 #include <kodi/AddonBase.h>
 
-#include <algorithm>
-#include <cctype>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -22,31 +20,14 @@ size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
 {
   const size_t total = size * nmemb;
   auto* body = static_cast<std::string*>(userdata);
-  // Cap the body: /pvr/v1 answers are small JSON. 16 MiB is far above
+  // Cap the body: coax's answers are small JSON. 16 MiB is far above
   // any real lineup payload and stops a broken/redirected endpoint
   // from growing memory without bound; exceeding it aborts the
-  // transfer, which get() reports as status 0.
+  // transfer, which request() reports as status 0.
   constexpr size_t MAX_BODY = 16u * 1024u * 1024u;
   if (body->size() + total > MAX_BODY)
     return 0;
   body->append(ptr, total);
-  return total;
-}
-
-std::string lowerOf(std::string s)
-{
-  for (char& c : s)
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
-}
-
-size_t headerCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
-{
-  const size_t total = size * nmemb;
-  auto* headers = static_cast<std::string*>(userdata);
-  if (headers->size() + total > 1024u * 1024u)
-    return 0;
-  headers->append(ptr, total);
   return total;
 }
 
@@ -88,8 +69,20 @@ CURL* CurlTransport::handleLocked()
   return m_curl;
 }
 
-core::HttpResponse CurlTransport::get(const std::string& url,
-                                      const std::map<std::string, std::string>& headers)
+core::HttpResponse CurlTransport::get(const std::string& url, const core::Headers& headers)
+{
+  return request(url, nullptr, headers);
+}
+
+core::HttpResponse CurlTransport::post(const std::string& url, const std::string& body,
+                                       const core::Headers& headers)
+{
+  return request(url, &body, headers);
+}
+
+// A GET, or a POST when there is a body.
+core::HttpResponse CurlTransport::request(const std::string& url, const std::string* post,
+                                          const core::Headers& headers)
 {
   try
   {
@@ -121,141 +114,45 @@ core::HttpResponse CurlTransport::get(const std::string& url,
       headerList.reset(next);
     }
 
-    bool hasCookie = false;
-    for (const auto& kv : headers)
-      if (lowerOf(kv.first) == "cookie")
-        hasCookie = true;
-    if (!m_cookie.empty() && !hasCookie)
-    {
-      struct curl_slist* raw = headerList.release();
-      struct curl_slist* next = curl_slist_append(raw, ("Cookie: " + m_cookie).c_str());
-      if (next == nullptr)
-      {
-        headerList.reset(raw);
-        return core::HttpResponse{0, ""};
-      }
-      headerList.reset(next);
-    }
-
     std::string body;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList.get());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "pvr.coax/1.0");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "pvr.coax");
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
-    // Never follow redirects on API GETs: the session cookie must not be
-    // sent to another host or path a redirect points at. Coax's API
-    // answers directly; a 3xx surfaces as an HTTP-status diagnostic.
+    // Never followed: the token must not be sent to another host. A 3xx
+    // is an answer (the DRM manifest) or an HTTP-status diagnostic.
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
+    // coax asks the source for a DRM manifest itself and gives that 20 s.
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    if (post != nullptr)
+    {
+      curl_easy_setopt(curl, CURLOPT_POST, 1L);
+      curl_easy_setopt(curl, CURLOPT_POSTFIELDS, post->c_str());
+      curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(post->size()));
+    }
 
     const CURLcode rc = curl_easy_perform(curl);
-    long status = 0;
-    if (rc == CURLE_OK)
-      curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    else
-      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: GET %s failed: %s", url.c_str(),
-                curl_easy_strerror(rc));
-
     if (rc != CURLE_OK)
+    {
+      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: request to %s failed: %s", url.c_str(),
+                  curl_easy_strerror(rc));
       return core::HttpResponse{0, ""};
-    return core::HttpResponse{static_cast<int>(status), body};
+    }
+    long status = 0;
+    char* location = nullptr;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &location);
+    return core::HttpResponse{static_cast<int>(status), body, location == nullptr ? "" : location};
   }
   catch (...)
   {
-    ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: GET %s exception swallowed", url.c_str());
+    ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: request to %s exception swallowed", url.c_str());
     return core::HttpResponse{0, ""};
   }
-}
-
-int CurlTransport::login(const std::string& baseUrl, const std::string& username,
-                          const std::string& password)
-{
-  try
-  {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_cookie.clear();
-    if (username.empty() || password.empty())
-      return 0;
-    const std::string base = core::strip_trailing_slashes(baseUrl);
-    const std::string url = base + "/api/auth/login";
-    const std::string payload = "{\"name\":" + core::json_escape(username) +
-                                ",\"password\":" + core::json_escape(password) + "}";
-
-    CURL* const curl = handleLocked();
-    if (curl == nullptr)
-      return 0;
-    CurlSlist headerList;
-    for (const std::string& h : {"Content-Type: application/json", "Accept: application/json"})
-    {
-      struct curl_slist* raw = headerList.release();
-      struct curl_slist* next = curl_slist_append(raw, h.c_str());
-      if (next == nullptr)
-      {
-        headerList.reset(raw);
-        return 0;
-      }
-      headerList.reset(next);
-    }
-
-    std::string body, responseHeaders;
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_POST, 1L);
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE,
-                     static_cast<long>(payload.size()));
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headerList.get());
-    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, headerCallback);
-    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &responseHeaders);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "pvr.coax/1.0");
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-
-    const CURLcode rc = curl_easy_perform(curl);
-    long status = 0;
-    if (rc == CURLE_OK)
-      curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-    else
-      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: sign-in to %s failed: %s", base.c_str(),
-                  curl_easy_strerror(rc));
-    if (rc != CURLE_OK)
-      return 0;
-    if (status >= 200 && status < 300)
-      m_cookie = core::session_cookie_from_headers(responseHeaders);
-    if (m_cookie.empty())
-    {
-      ::kodi::Log(ADDON_LOG_WARNING,
-                  "pvr.coax: sign-in to %s failed (HTTP %ld); check username and password",
-                  base.c_str(), status);
-      // A 2xx without the cookie is no sign-in either: report it as no answer.
-      return status >= 200 && status < 300 ? 0 : static_cast<int>(status);
-    }
-    ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: signed in to %s", base.c_str());
-    return static_cast<int>(status);
-  }
-  catch (...)
-  {
-    ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: sign-in exception swallowed");
-    return 0;
-  }
-}
-
-std::string CurlTransport::cookie() const
-{
-  std::lock_guard<std::mutex> lock(m_mutex);
-  return m_cookie;
-}
-
-void CurlTransport::clearSession()
-{
-  std::lock_guard<std::mutex> lock(m_mutex);
-  m_cookie.clear();
 }
 
 } // namespace coax::kodi

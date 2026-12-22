@@ -38,6 +38,6 @@
       <icon>icon.png</icon>
     </assets>
     <summary lang="en_GB">Coax PVR client (live TV, EPG and channel groups from a coax server).</summary>
-    <description lang="en_GB">Live TV, EPG and channel groups from a coax server's /pvr/v1 API. One addon instance per coax lineup. Kodi plays the streams: MPEG-TS through coax, clear HLS through inputstream.adaptive, and — when coax emits a drm{} block — provider DRM manifests directly through inputstream.adaptive (see README: accounting tradeoff).</description>
+    <description lang="en_GB">Live TV, EPG and channel groups from a coax server. One addon instance per coax lineup. Kodi plays the streams: MPEG-TS and HLS from coax, and encrypted channels straight from their source with keys through coax.</description>
   </extension>
 </addon>

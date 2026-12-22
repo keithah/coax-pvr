@@ -43,12 +43,13 @@
 #include "LocalDiscovery.h"
 #include "core/CoaxClient.h"
 #include "core/Parse.h"
+#include "core/Play.h"
+#include "core/Session.h"
 #include "core/Translate.h"
 #include "core/Types.h"
 
 #include <cstdint>
 #include <ctime>
-#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -119,19 +120,18 @@ public:
 
 private:
   // Helpers suffixed Locked require m_mutex to be held by the caller.
-  // fetchChannelsLocked refreshes m_channels + m_streamByUid from the
-  // server and returns true when the fetch worked (the cache is
-  // known-good, even if legitimately empty). A failed fetch keeps the
-  // list it had, so a server hiccup never empties Kodi's channels. It
-  // consumes the client's diagnostics() snapshot in the same call,
-  // never discarding a note.
+  // fetchChannelsLocked refreshes m_channels from the server and
+  // returns true when the fetch worked (the cache is known-good, even
+  // if legitimately empty). A failed fetch keeps the list it had, so a
+  // server hiccup never empties Kodi's channels. It consumes the
+  // client's diagnostics() snapshot in the same call, never discarding
+  // a note.
   bool fetchChannelsLocked();
   bool ensureChannelsLocked();
-  // Auto-discovery / remote sign-in helpers (m_mutex held).
+  // The server's address: the setting, else what mDNS finds.
+  bool resolveBaseLocked(std::string& base);
   bool resolveConnectionLocked(std::string& base, std::string& lineup);
-  bool loginLocked(const std::string& base);
-  bool renewSessionLocked(const std::string& base);
-  core::StreamDesc withSessionLocked(const core::StreamDesc& stream);
+  const core::ChannelDesc* findChannelLocked(unsigned int uid) const;
   void noteFetchLocked(const core::ParseDiagnostics& diag);
   void logDiagnostics(const core::ParseDiagnostics& diag, const char* what);
   static bool hasHttpStatusNote(const core::ParseDiagnostics& diag, const char* status);
@@ -141,32 +141,26 @@ private:
   // the XML — per-instance scope, see that file's header verdict).
   std::string m_serverUrl;      // empty: discover coax on the LAN (_coax._tcp.local)
   std::string m_lineupId;       // empty: first lineup coax offers
-  std::string m_username;       // remote coax account (Cloudflare Tunnel)
+  std::string m_username;       // coax account, needed when coax asks for a sign-in
   std::string m_password;
   std::string m_discoveredUrl;
   std::string m_autoLineup;
   std::string m_autoLineupBase;
-  std::string m_loginBase;
   std::time_t m_discoveryRetry{0};
-  std::time_t m_loginRetry{0};
-  // coax refused the account (HTTP 401/403): not tried again until the URL, username or password changes, so a wrong
-  // password cannot keep this address locked out of coax (10 failed sign-ins in 15 minutes).
-  bool m_loginRefused{false};
   // Nothing answered the last request: every call fails at once until this time instead of waiting out a timeout
   // each (Kodi asks for the guide once per channel, under the same lock playback needs).
   std::time_t m_deadUntil{0};
   std::time_t m_channelsChecked{0};   // last channel fetch tried
   std::string m_channelsBase;         // the base m_channels' coax stream URLs point at
   std::string m_lineupLogged;         // "using lineup" is logged when it changes, not per call
-  // The base in use came from mDNS discovery, not from the setting: it never receives the account credentials, and
-  // it is forgotten when it stops answering.
+  // The base in use came from mDNS discovery, not from the setting: it is forgotten when it stops answering.
   bool m_baseFromDiscovery{false};
 
   CurlTransport m_transport;
+  core::Session m_session{m_transport}; // the sign-in; every request but /client/v1/server goes through it
 
   // Channel cache from the last completed channels fetch.
   std::vector<core::ChannelDesc> m_channels;
-  std::map<std::uint32_t, core::StreamDesc> m_streamByUid;
   bool m_cacheValid{false};
   // Verify-at-connect: the 404-for-bad-lineup_id error is logged
   // once until a fetch succeeds or the setting changes (no spam).

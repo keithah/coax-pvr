@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "Play.h"
+
+#include "Parse.h"
+
+#include <algorithm>
+#include <cstddef>
+
+namespace coax::core
+{
+namespace
+{
+
+// Each returns "" when the stream is ready to play, else why it is not.
+std::string prepare_clear(StreamDesc& s, std::uint32_t uid, const std::string& base,
+                          Session& session)
+{
+  if (s.kind != StreamKind::Ts && s.kind != StreamKind::Hls)
+    return "unknown_kind";
+  if (s.url.empty())
+    return "no_url";
+  // At home a stream needs no token. With an account set, ask: coax answers 400 to a device it does not want one from.
+  if (!session.has_account(base) || !starts_with(s.url, base + "/stream/"))
+    return "";
+  const HttpResponse answer =
+      session.get(base + "/client/v1/channels/" + std::to_string(uid) + "/media-token", {});
+  const std::string t = answer.status == 200 ? parse_string_field(answer.body, "t") : std::string();
+  if (!t.empty())
+    s.url += "?t=" + url_encode_value(t);
+  else if (!session.authorization(base).empty())
+    return "media_token_http_status:" + std::to_string(answer.status);
+  return "";
+}
+
+std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& session,
+                              const Player& player)
+{
+  const bool fairplay = s.drm.type == "fairplay";
+  if (!fairplay && s.drm.type != "widevine")
+    return "unknown_drm_type";
+  if (fairplay && !player.fairplay)
+    return "fairplay_unsupported";
+  if (s.kind != StreamKind::Hls && (fairplay || s.kind != StreamKind::Dash))
+    return "unknown_kind";
+  // The license request carries the token, so it goes to coax or nowhere.
+  const std::string own = base + "/client/v1/drm/";
+  if (s.drm.keySystem.empty() || !starts_with(s.drm.manifestUrl, own) ||
+      !starts_with(s.drm.licenseUrl, own))
+    return "drm_incomplete";
+
+  const HttpResponse manifest = session.get(s.drm.manifestUrl, {});
+  if (manifest.status != 302 ||
+      (!starts_with(manifest.location, "http://") && !starts_with(manifest.location, "https://")))
+    return "manifest_http_status:" + std::to_string(manifest.status);
+  s.url = manifest.location;
+
+  if (fairplay && s.drm.serverCert.empty())
+  {
+    if (!starts_with(s.drm.certificateUrl, own))
+      return "drm_incomplete";
+    const HttpResponse certificate = session.get(s.drm.certificateUrl, {});
+    if (certificate.status != 200 || certificate.body.empty())
+      return "certificate_http_status:" + std::to_string(certificate.status);
+    s.drm.serverCert = base64_encode(certificate.body);
+  }
+
+  s.licenseHeaders["Content-Type"] = "application/octet-stream";
+  const std::string bearer = session.authorization(base); // after the requests: one may have signed in
+  if (!bearer.empty())
+    s.licenseHeaders["Authorization"] = bearer;
+  return "";
+}
+
+} // namespace
+
+std::string base64_encode(const std::string& bytes)
+{
+  static const char* const kDigits =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  for (std::size_t i = 0; i < bytes.size(); i += 3)
+  {
+    const std::size_t have = std::min<std::size_t>(3, bytes.size() - i);
+    std::uint32_t v = 0;
+    for (std::size_t k = 0; k < 3; ++k)
+      v = (v << 8) | (k < have ? static_cast<unsigned char>(bytes[i + k]) : 0u);
+    for (std::size_t k = 0; k < 4; ++k)
+      out.push_back(k <= have ? kDigits[(v >> (18 - 6 * k)) & 63] : '=');
+  }
+  return out;
+}
+
+TranslatedStream play(const ChannelDesc& channel, const std::string& base, Session& session,
+                      const Player& player)
+{
+  std::vector<StreamDesc> streams = channel.streams; // coax's order: best first
+  if (!player.widevine)
+    std::stable_partition(streams.begin(), streams.end(),
+                          [](const StreamDesc& s) { return s.drm.type != "widevine"; });
+  std::vector<std::string> passed;
+  for (StreamDesc& s : streams)
+  {
+    std::string why = s.encrypted ? prepare_encrypted(s, base, session, player)
+                                  : prepare_clear(s, channel.uid, base, session);
+    if (why.empty())
+    {
+      TranslatedStream out = translate(s, player.target);
+      if (out.diagnostics.empty())
+      {
+        out.diagnostics = passed;
+        return out;
+      }
+      why = out.diagnostics.front();
+    }
+    passed.push_back(why);
+  }
+  return {{}, passed};
+}
+
+} // namespace coax::core

@@ -79,6 +79,8 @@ set(PVRCOAX_SOURCES src/kodi/addon.cpp
                     src/core/CoaxClient.cpp
                     src/core/Mdns.cpp
                     src/core/Parse.cpp
+                    src/core/Play.cpp
+                    src/core/Session.cpp
                     src/core/Translate.cpp)
 
 set(PVRCOAX_HEADERS src/kodi/CInstanceCoax.h
@@ -88,6 +90,8 @@ set(PVRCOAX_HEADERS src/kodi/CInstanceCoax.h
                     src/core/Mdns.h
                     src/core/Types.h
                     src/core/Parse.h
+                    src/core/Play.h
+                    src/core/Session.h
                     src/core/Translate.h)
 
 # B0-verified argument order (hdhomerun/iptvsimple):

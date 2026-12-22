@@ -7,9 +7,7 @@
 
 #include "Parse.h"
 
-#include <cctype>
 #include <cstdint>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,7 +25,7 @@ auto fetch(ITransport& transport, const std::string& base, const std::string& pa
   diag = ParseDiagnostics{};
   try
   {
-    const HttpResponse resp = transport.get(strip_trailing_slashes(base) + path, {});
+    const HttpResponse resp = transport.get(base + path, {});
     if (resp.status < 200 || resp.status >= 300)
     {
       diag.notes.push_back("http_status:" + std::to_string(resp.status));
@@ -53,75 +51,56 @@ std::string strip_trailing_slashes(std::string url)
   return url;
 }
 
-std::string session_cookie_from_headers(const std::string& headers)
+bool starts_with(const std::string& text, const std::string& prefix)
 {
-  const std::string prefix = "set-cookie:";
-  std::size_t pos = 0;
-  while (pos < headers.size())
-  {
-    const std::size_t nl = headers.find('\n', pos);
-    const std::size_t end = nl == std::string::npos ? headers.size() : nl;
-    std::string line = headers.substr(pos, end - pos);
-    if (!line.empty() && line.back() == '\r')
-      line.pop_back();
-    std::string lower = line.substr(0, prefix.size());
-    for (char& c : lower)
-      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (lower == prefix)
-    {
-      std::size_t p = prefix.size();
-      while (p < line.size() && (line[p] == ' ' || line[p] == '\t'))
-        ++p;
-      std::string pair = line.substr(p);
-      pair = pair.substr(0, pair.find(';'));
-      if (pair.compare(0, 13, "coax_session=") == 0)
-        return pair;
-    }
-    if (nl == std::string::npos)
-      break;
-    pos = nl + 1;
-  }
-  return "";
+  return text.compare(0, prefix.size(), prefix) == 0;
 }
 
-bool rewrite_stream_url(StreamDesc& stream, const std::string& base)
+void rewrite_to_base(std::string& url, const std::string& path, const std::string& base)
 {
-  if (stream.drm.has_value() || stream.url.empty() || base.empty())
-    return false;
-  const std::size_t scheme = stream.url.find("://");
+  const std::size_t scheme = url.find("://");
   if (scheme == std::string::npos)
-    return false;
-  const std::size_t slash = stream.url.find('/', scheme + 3);
-  if (slash == std::string::npos || stream.url.compare(slash, 8, "/stream/") != 0)
-    return false;
-  stream.url = base + stream.url.substr(slash);
-  return true;
+    return;
+  const std::size_t slash = url.find('/', scheme + 3);
+  if (slash != std::string::npos && url.compare(slash, path.size(), path) == 0)
+    url = base + url.substr(slash);
 }
 
-bool is_own_stream(const StreamDesc& stream, const std::string& base)
+std::string CoaxClient::server_version()
 {
-  const std::string prefix = base + "/stream/";
-  return !base.empty() && !stream.drm.has_value() &&
-         stream.url.compare(0, prefix.size(), prefix) == 0;
+  return fetch(m_transport, m_baseUrl, "/client/v1/server", m_diagnostics,
+               [](const std::string& body, ParseDiagnostics&) {
+                 return parse_string_field(body, "version");
+               });
 }
 
 std::vector<LineupDesc> CoaxClient::lineups()
 {
-  return fetch(m_transport, m_baseUrl, "/pvr/v1/lineups", m_diagnostics, parse_lineups_json);
+  return fetch(m_transport, m_baseUrl, "/client/v1/lineups", m_diagnostics, parse_lineups_json);
 }
 
 std::vector<ChannelDesc> CoaxClient::channels(const std::string& lineupId)
 {
-  return fetch(m_transport, m_baseUrl,
-               "/pvr/v1/lineups/" + url_encode_value(lineupId) + "/channels", m_diagnostics,
-               parse_channels_json);
+  std::vector<ChannelDesc> out =
+      fetch(m_transport, m_baseUrl,
+            "/client/v1/lineups/" + url_encode_value(lineupId) + "/channels", m_diagnostics,
+            parse_channels_json);
+  for (ChannelDesc& channel : out)
+    for (StreamDesc& stream : channel.streams)
+    {
+      rewrite_to_base(stream.url, "/stream/", m_baseUrl);
+      for (std::string* url :
+           {&stream.drm.manifestUrl, &stream.drm.licenseUrl, &stream.drm.certificateUrl})
+        rewrite_to_base(*url, "/client/v1/drm/", m_baseUrl);
+    }
+  return out;
 }
 
 std::vector<EpgDesc> CoaxClient::epg(const std::string& lineupId, std::uint32_t channelUid,
                                      std::int64_t startEpoch, std::int64_t endEpoch)
 {
   return fetch(m_transport, m_baseUrl,
-               "/pvr/v1/lineups/" + url_encode_value(lineupId) + "/epg?channel=" +
+               "/client/v1/lineups/" + url_encode_value(lineupId) + "/epg?channel=" +
                    std::to_string(channelUid) + "&start=" + std::to_string(startEpoch) +
                    "&end=" + std::to_string(endEpoch),
                m_diagnostics, parse_epg_json);

@@ -1,15 +1,15 @@
 # Coax PVR for Kodi
 
 Coax PVR is a Kodi PVR add-on for a [coax](https://github.com/keithah/coax) server. It gives Kodi live channels,
-the channel guide (EPG), and channel groups from coax. Kodi plays the streams; the add-on reads coax's `/pvr/v1`
-API.
+the channel guide (EPG), and channel groups from coax. Kodi plays the streams; the add-on uses coax's
+client API (`/client/v1`), the one coax's own apps use.
 
 One add-on instance connects to one coax lineup. You can run one instance, or one per lineup.
 
 ## Requirements
 
 - Kodi 21 Omega (PVR API 8.x) or Kodi 23 Piers (PVR API 9.x). Use the zip built for your Kodi version.
-- A coax server you can reach from the Kodi device:
+- A coax server with the client API (`/client/v1`) that you can reach from the Kodi device:
   - on the same local network, usually with nothing to configure, or
   - from outside your network through a Cloudflare Tunnel set up in coax.
 - A PVR client enabled in Kodi. Kodi enables it when you turn on the add-on.
@@ -41,7 +41,7 @@ The add-on is a PVR client, so after it starts Kodi shows its channels in **TV >
 
 ## Configure a local coax (automatic discovery)
 
-Leave both fields empty:
+Leave these fields empty:
 
 - **Coax server URL**: empty
 - **Lineup ID**: empty
@@ -65,8 +65,8 @@ In **Configure**, set:
 - **Coax server URL**: `http://<coax-ip>:7780` (use your coax port if you changed it; the default is 7780).
 - **Lineup ID**: empty for the first lineup, or the lineup ID you want (for example `main`).
 
-Leave **Coax username** and **Coax password** empty on the local network. Coax allows local connections without a
-login.
+Leave **Coax username** and **Coax password** empty on the local network, unless **Require sign-in at home** is on in
+coax's Settings > Access. Then fill them in, as for remote access below.
 
 If you use Docker behind a VPN, the coax process needs UDP port 5353 on the LAN for automatic discovery. Coax's
 `docker-compose.discovery.yml` and `docker-compose.vpn-discovery.yml` files add that LAN discovery interface. If
@@ -82,15 +82,18 @@ Coax can run its own Cloudflare Tunnel. Turn the tunnel on in coax, then use the
 - **Coax username**: the account name from coax **Settings > Access**.
 - **Coax password**: that account's password.
 
-The add-on signs in with `POST /api/auth/login` and keeps the `coax_session` cookie for guide, channel, and
-stream requests. You need to create an account in coax first, from your home network (**Settings > Access**).
-Do not put the username or password in the URL.
+You need to create an account in coax first, from your home network (**Settings > Access**). An account with the
+viewer role is enough. Do not put the username or password in the URL.
 
-With a sign-in, the Kodi log can show the session cookie as part of a stream address (`...|Cookie=coax_session...`).
-Remove it before you share a log: it gives access to your coax until the session ends.
+**How the sign-in works.** The add-on signs in only when coax asks for it, so an account you typed is not used on a
+home network that needs none. It signs in once and keeps the key coax gives it, also after a restart. Kodi then shows
+up in coax under **Settings > Access > Devices**, where *Revoke* ends it. The add-on signs out by itself when you change
+the server URL, username or password. Your password and the key go only to the server URL you typed, never to a coax
+found automatically: with a sign-in, type the URL.
 
-If you sign in with a coax account on the local network, the add-on also uses it. On the local network you can
-leave both fields empty.
+**Before you share a Kodi log**, remove the stream addresses and license lines. With a sign-in, a stream address can end
+in `?t=...`, which opens that one channel for up to 6 hours, and the license line of an encrypted channel can hold the
+device's key (`Bearer ...`), which works until you revoke the device.
 
 ## More than one lineup
 
@@ -102,10 +105,15 @@ If two lineups are turned on and Lineup ID is empty, the add-on uses the first t
 
 ## DRM channels
 
-Some provider channels need DRM (Widevine on most platforms, FairPlay on Apple devices). For those channels the
-add-on gets the provider's manifest directly, as coax sends it. The play does not go through coax's hub, so coax
-failover, stream limits, and Status accounting do not apply to that play. Other channels use coax's `/stream`
-URL and keep the normal hub behavior.
+Some channels are encrypted by their source (Widevine on most platforms, FairPlay on Apple devices). Kodi plays them
+straight from the source, and coax passes on the address and the keys, so it works away from home too. These plays do
+not go through coax's own streaming: failover and stream limits do not apply, and coax's Status page shows them as
+*direct (DRM)*. If coax also has an unencrypted stream of the channel, the add-on uses it when the encrypted one
+cannot be started. Once playback has started, or when the source refuses the key, Kodi does not switch by itself.
+
+- **Widevine** needs the Widevine library that inputstream.adaptive uses. If it is not installed, the add-on tries an
+  unencrypted stream first.
+- **FairPlay** needs Kodi Piers on an Apple device, in a build with FairPlay support.
 
 ## Troubleshooting
 
@@ -116,6 +124,7 @@ URL and keep the normal hub behavior.
 - Check that the Lineup ID matches a lineup in coax. An empty Lineup ID uses the first turned-on lineup.
 - Check the Kodi log for `pvr.coax:` messages. A wrong lineup ID logs a clear HTTP 404 message once.
 - Turn the PVR client off and on again in Kodi, or restart Kodi, after changing the URL.
+- The add-on needs a coax with the client API. An older coax answers HTTP 404.
 
 **Automatic discovery finds nothing**
 
@@ -124,17 +133,20 @@ URL and keep the normal hub behavior.
 - Some Wi-Fi networks block multicast. Set the Server URL by hand instead.
 - If coax runs in Docker behind a VPN, use the manual URL or the discovery compose file described above.
 
-**Remote sign-in fails**
+**Sign-in fails**
 
 - Create an account in coax **Settings > Access** first. A fresh coax with no accounts refuses remote sign-in.
 - Check the username and password in the add-on. Passwords are case-sensitive.
 - Check that the tunnel is running in coax and that the tunnel URL opens in a browser.
-- After several failed sign-ins coax temporarily refuses more attempts (for 15 minutes).
+- After a wrong username or password, or when coax has no account yet, the add-on does not try again until you change
+  a setting or restart Kodi.
+- After several failed sign-ins coax refuses more attempts for 15 minutes. The add-on waits that long.
 
 **A remote channel will not play**
 
 - Confirm that the tunnel URL is reachable and the account can sign in.
-- Stream URLs for remote access need the sign-in cookie. Update the add-on if remote streams return 401.
+- A play away from home stops after 6 hours on an HLS channel. Start the channel again.
+- If Kodi was revoked in coax's list of devices, it signs in again with the username and password in its settings.
 
 ## Build and development
 
