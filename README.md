@@ -127,7 +127,7 @@ the first cannot be started. Once playback has started, or when the source refus
   `http://<coax-ip>:7780/healthz`.
 - Check that the Lineup ID matches a lineup in coax. An empty Lineup ID uses the first turned-on lineup.
 - Check the Kodi log for `pvr.coax:` messages. A wrong lineup ID logs a clear HTTP 404 message once.
-- Turn the PVR client off and on again in Kodi, or restart Kodi, after changing the URL.
+- A saved setting applies at once. If the list still does not change, turn the PVR client off and on again in Kodi.
 - The add-on needs a coax with the client API. An older coax answers HTTP 404.
 
 **Automatic discovery finds nothing**
