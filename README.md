@@ -8,7 +8,7 @@ One add-on instance connects to one coax lineup. You can run one instance, or on
 
 ## Requirements
 
-- Kodi 21 Omega (PVR API 8.x) or Kodi 23 Piers (PVR API 9.x). Use the zip built for your Kodi version.
+- Kodi 21 Omega (PVR API 8.x) or Kodi 22 Piers (PVR API 9.x). Use the zip built for your Kodi version.
 - A coax server with the client API (`/client/v1`) that you can reach from the Kodi device:
   - on the same local network, usually with nothing to configure, or
   - from outside your network through a Cloudflare Tunnel set up in coax.
@@ -79,7 +79,7 @@ you do not use them, the manual URL still works.
 
 Coax can run its own Cloudflare Tunnel. Turn the tunnel on in coax, then use the tunnel address in Kodi:
 
-- **Coax server URL**: the full tunnel URL, for example `https://coax.example.com` or
+- **Coax server URL**: the full tunnel URL with its `https://` (without it the add-on uses plain http), for example `https://coax.example.com` or
   `https://something.trycloudflare.com` (no trailing slash needed).
 - **Lineup ID**: empty for the first lineup, or the lineup ID you want.
 - **Coax username**: the account name from coax **Settings > Access**.
@@ -91,7 +91,7 @@ viewer role is enough. Do not put the username or password in the URL.
 **How the sign-in works.** The add-on signs in only when coax asks for it, so an account you typed is not used on a
 home network that needs none. It signs in once and keeps the key coax gives it, also after a restart. Kodi then shows
 up in coax under **Settings > Access > Devices**, where *Revoke* ends it. The add-on signs out by itself when you change
-the server URL, username or password. Your password and the key go only to the server URL you typed, never to a coax
+the server URL, username or password. If the old server does not answer then, revoke the device there yourself. Your password and the key go only to the server URL you typed, never to a coax
 found automatically: with a sign-in, type the URL.
 
 **Before you share a Kodi log**, remove the stream addresses and license lines. With a sign-in, a stream address can end
