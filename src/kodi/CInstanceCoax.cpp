@@ -577,6 +577,15 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     const unsigned int uid = channel.GetUniqueId();
+    // An address found by mDNS changes with a DHCP lease, and a play that fails reports nothing back: ask it first.
+    if (m_cacheValid && m_baseFromDiscovery)
+    {
+      core::CoaxClient client(m_channelsBase, m_transport);
+      client.server_version();
+      noteFetchLocked(client.diagnostics());
+      if (!m_cacheValid)
+        m_deadUntil = m_discoveryRetry = 0; // gone: look for it now, not in 30 s
+    }
     const core::ChannelDesc* ch = findChannelLocked(uid);
     if (ch == nullptr || !m_cacheValid)
     {
