@@ -522,11 +522,21 @@ void test_session_servers()
   CHECK_STR(d.session.authorization(kBase), "Bearer " + kToken);
   d.session.configure(other, "Sam", "secret");
   CHECK(d.session.authorization(kBase).empty() && d.session.authorization(other).empty());
-  CHECK(d.stored.token.empty());
+  // Kept in the file until the sign-out went out, so a restart in between still sends it.
+  CHECK_STR(d.stored.token, kToken);
+  {
+    FakeTransport afterRestart;
+    Desk next(afterRestart);
+    next.session.restore(d.stored);
+    next.session.configure(other, "Sam", "secret");
+    CoaxClient(other, next.session).lineups();
+    CHECK(afterRestart.count(kBase + "/client/v1/logout") == 1);
+  }
   t.requests.clear();
   CoaxClient(other, d.session).lineups();
   CoaxClient(other, d.session).lineups();
   CHECK_STR(t.requests[0].url, kBase + "/client/v1/logout");
+  CHECK(d.stored.token.empty() || d.stored.base == other);
   CHECK_STR(t.requests[0].headers.at("Authorization"), "Bearer " + kToken);
   CHECK(t.count("/logout") == 1);
   for (const Request& r : t.requests)

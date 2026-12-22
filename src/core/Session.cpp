@@ -43,7 +43,7 @@ void Session::configure(const std::string& base, const std::string& user,
   if (!m_saved.token.empty() && (m_configured || m_saved.base != typed || m_saved.user != user))
   {
     m_old = m_saved;
-    forget_token();
+    m_saved = {}; // stored until the sign-out was sent: Kodi may stop before the next request
   }
   m_configured = true;
   m_base = typed;
@@ -159,6 +159,7 @@ void Session::sign_out_old()
   m_old = {}; // one try: a server that is gone must not hold up the new one
   m_transport.post(old.base + "/client/v1/logout", "{}",
                    {{"Content-Type", "application/json"}, {"Authorization", "Bearer " + old.token}});
+  save(m_saved);
 }
 
 void Session::ask_user(const std::string& text)
