@@ -11,8 +11,8 @@ repo). The records below are from builds that used the removed `/pvr/v1`.
 3. TS tune plays via Kodi (realtime, no long buffering).
 4. Clear-HLS lineup tune plays titles/audio tracks through
    inputstream.adaptive.
-5. **DRM:** a Widevine channel plays through coax's relay on Omega and
-   Piers, at home without an account and away with one; the license
+5. **DRM:** a Widevine channel plays straight from its source, with manifest
+   and license through coax, on Omega and Piers, at home without an account and away with one; the license
    request has a `Content-Length`. FairPlay on Piers/Apple.
    **Sign-in:** away from home and with *Require sign-in at home* on;
    one device in coax's list after several Kodi restarts; *Revoke*

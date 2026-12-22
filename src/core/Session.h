@@ -50,7 +50,7 @@ public:
   void configure(const std::string& base, const std::string& user, const std::string& password);
 
   HttpResponse get(const std::string& url, const Headers& headers) override;
-  // A plain pass-through: no request of the add-on's own posts with a token.
+  // A plain pass-through: it adds no token. The sign-out sends the old one itself.
   HttpResponse post(const std::string& url, const std::string& body,
                     const Headers& headers) override;
 
