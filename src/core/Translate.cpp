@@ -24,6 +24,7 @@ const std::map<std::string, std::string>& shortKeySystems()
       {"widevine", "com.widevine.alpha"},
       {"playready", "com.microsoft.playready"},
       {"clearkey", "org.w3.clearkey"},
+      {"fairplay", "com.apple.fps"},
   };
   return m;
 }
@@ -44,7 +45,19 @@ bool is_known_drm_type(const std::string& type)
   for (const auto& kv : shortKeySystems())
     if (kv.second == t)
       return true;
+  if (t.rfind("com.apple.fps", 0) == 0 || t == "com.apple.fairplay")
+    return true;
   return false;
+}
+
+bool is_fairplay(const DrmDesc& drm, const std::string& keySystem)
+{
+  const auto fp = [](const std::string& raw) {
+    const std::string t = lower_of(raw);
+    return t == "fairplay" || t == "com.apple.fairplay" ||
+           t.rfind("com.apple.fps", 0) == 0;
+  };
+  return fp(drm.type) || fp(drm.keySystem) || fp(keySystem);
 }
 
 // Known-DRM gate: a non-empty wire type decides (unknown retained
@@ -98,7 +111,7 @@ void put_plain(std::map<std::string, std::string>& props, const StreamDesc& s)
 void put_adaptive_base(std::map<std::string, std::string>& props, const StreamDesc& s)
 {
   props["inputstream"] = "inputstream.adaptive";
-  props["mimetype"] = "application/x-mpegURL";
+  props["mimetype"] = s.kind == StreamKind::Dash ? "application/dash+xml" : "application/x-mpegURL";
   props["streamurl"] = s.url;
   put_realtime(props, s);
   // NEVER manifest_type (pinned, both targets).
@@ -200,6 +213,53 @@ std::string piers_drm_json(const DrmDesc& drm, const std::string& keySystem,
   return out;
 }
 
+// Piers' AVPlayer FairPlay JSON (docs/HOWTO.FairPlay.md): only the
+// license fields AVPlayer needs; absent optionals are omitted.
+std::string piers_fairplay_json(const DrmDesc& drm, const std::string& keySystem)
+{
+  std::string out = "{";
+  out += json_escape(keySystem);
+  out += ":{\"license\":{";
+  bool first = true;
+  const auto add_raw = [&out, &first](const std::string& piece) {
+    if (!first)
+      out.push_back(',');
+    first = false;
+    out += piece;
+  };
+  add_raw("\"server_url\":" + json_escape(drm.licenseUrl));
+  if (drm.serverCert.has_value())
+    add_raw("\"server_certificate\":" + json_escape(*drm.serverCert));
+  if (drm.serverCertUrl.has_value())
+    add_raw("\"server_certificate_url\":" + json_escape(*drm.serverCertUrl));
+  if (!drm.licenseHeaders.empty())
+    add_raw("\"req_headers\":" + json_escape(encode_header_block(drm.licenseHeaders)));
+  if (drm.reqData.has_value())
+    add_raw("\"req_data\":" + json_escape(*drm.reqData));
+  if (drm.wrapper.has_value())
+    add_raw("\"wrapper\":" + json_escape(*drm.wrapper));
+  if (drm.unwrapper.has_value())
+    add_raw("\"unwrapper\":" + json_escape(*drm.unwrapper));
+  if (!drm.unwrapperParams.empty())
+  {
+    std::string params = "{";
+    bool pfirst = true;
+    for (const auto& kv : drm.unwrapperParams)
+    {
+      if (!pfirst)
+        params.push_back(',');
+      pfirst = false;
+      params += json_escape(kv.first) + ":" + json_escape(kv.second);
+    }
+    params.push_back('}');
+    add_raw("\"unwrapper_params\":" + params);
+  }
+  if (drm.contentId.has_value())
+    add_raw("\"content_id\":" + json_escape(*drm.contentId));
+  out += "}}}";
+  return out;
+}
+
 } // namespace
 
 TranslatedStream translate(const StreamDesc& stream, Target target)
@@ -260,7 +320,7 @@ TranslatedStream translate(const StreamDesc& stream, Target target)
       return out;
     }
 
-    // HLS.
+    // HLS or DASH.
     if (!stream.drm.has_value())
     {
       put_adaptive_base(props, stream);
@@ -291,6 +351,51 @@ TranslatedStream translate(const StreamDesc& stream, Target target)
     {
       out.diagnostics.push_back("unknown_drm_type:" + drm.type);
       put_plain(props, stream);
+      apply_extra();
+      return out;
+    }
+
+    if (is_fairplay(drm, keySystem))
+    {
+      if (stream.kind != StreamKind::Hls)
+      {
+        out.diagnostics.push_back("fairplay_requires_hls");
+        put_plain(props, stream);
+        apply_extra();
+        return out;
+      }
+      if (target == Target::Omega)
+      {
+        out.diagnostics.push_back("fairplay_unsupported");
+        put_plain(props, stream);
+        apply_extra();
+        return out;
+      }
+      if (!drm.serverCert.has_value() && !drm.serverCertUrl.has_value())
+      {
+        out.diagnostics.push_back("drm_server_certificate_missing");
+        put_plain(props, stream);
+        apply_extra();
+        return out;
+      }
+      if (drm.useHttpGet)
+        out.diagnostics.push_back("unexpressed_drm_field:use_http_get");
+      if (drm.initData.has_value())
+        out.diagnostics.push_back("unexpressed_drm_field:init_data");
+      if (drm.priority != 0)
+        out.diagnostics.push_back("unexpressed_drm_field:priority");
+      if (drm.forceSingleSession)
+        out.diagnostics.push_back("unexpressed_drm_field:force_single_session");
+      props["streamurl"] = stream.url;
+      props["mimetype"] = "application/x-mpegURL";
+      put_realtime(props, stream);
+      if (!stream.headers.empty())
+      {
+        const std::string block = encode_header_block(stream.headers);
+        props["avplayer.manifest_headers"] = block;
+        props["avplayer.stream_headers"] = block;
+      }
+      props["avplayer.drm"] = piers_fairplay_json(drm, keySystem);
       apply_extra();
       return out;
     }

@@ -36,6 +36,7 @@
 //    season/episode ("S03E07", "3.7", "7") tolerated.
 
 #include "CoaxClient.h"
+#include "Mdns.h"
 #include "Parse.h"
 #include "Translate.h"
 
@@ -390,20 +391,165 @@ void test_translate_drm_variants()
   CHECK(has_note(rnegO.diagnostics, "unexpressed_drm_field:priority"));
 }
 
+void test_translate_dash_and_fairplay()
+{
+  // DASH Widevine/PlayReady on both targets: same IA path, DASH mimetype.
+  StreamDesc s = base_hls();
+  s.kind = StreamKind::Dash;
+  s.url = "http://coax:7780/stream/def.mpd";
+  DrmDesc d;
+  d.type = "widevine";
+  d.keySystem = "com.widevine.alpha";
+  d.licenseUrl = "https://license.example/acquire";
+  d.licenseHeaders = {{"X-Key", "v"}};
+  s.drm = d;
+  for (const Target t : {Target::Omega, Target::Piers})
+  {
+    const TranslatedStream r = translate(s, t);
+    CHECK_STR(prop_or(r, "inputstream"), "inputstream.adaptive");
+    CHECK_STR(prop_or(r, "mimetype"), "application/dash+xml");
+    CHECK_STR(prop_or(r, "streamurl"), s.url);
+    CHECK_STR(prop_or(r, "isrealtimestream"), "true");
+    CHECK(prop(r, "manifest_type") == nullptr);
+  }
+  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.license_type"),
+            "com.widevine.alpha");
+  CHECK_STR(prop_or(translate(s, Target::Omega), "inputstream.adaptive.license_key"),
+            "https://license.example/acquire|X-Key=v|R{SSM}|R");
+  CHECK(prop_or(translate(s, Target::Piers), "inputstream.adaptive.drm")
+            .find("{\"com.widevine.alpha\"") == 0);
+
+  // FairPlay on Piers: AVPlayer properties, no IA, JSON license contract.
+  s = base_hls();
+  s.headers = {{"X-Token", "a&b=c"}};
+  DrmDesc fp;
+  fp.type = "fairplay";
+  fp.keySystem = "com.apple.fps";
+  fp.licenseUrl = "https://lic.example/fps";
+  fp.licenseHeaders = {{"Authorization", "Bearer a&b"}};
+  fp.serverCert = "Q0VSVA==";
+  fp.contentId = "ckc://asset";
+  fp.reqData = "UkVRREFUQQ==";
+  fp.wrapper = "cbcs";
+  fp.unwrapper = "custom";
+  fp.unwrapperParams = {{"path_data", "dGVzdA=="}};
+  s.drm = fp;
+  const TranslatedStream rp = translate(s, Target::Piers);
+  CHECK(prop(rp, "inputstream") == nullptr);
+  CHECK(prop(rp, "inputstream.adaptive.drm") == nullptr);
+  CHECK_STR(prop_or(rp, "mimetype"), "application/x-mpegURL");
+  CHECK_STR(prop_or(rp, "streamurl"), s.url);
+  CHECK_STR(prop_or(rp, "isrealtimestream"), "true");
+  CHECK_STR(prop_or(rp, "avplayer.manifest_headers"), "X-Token=a%26b%3Dc");
+  CHECK_STR(prop_or(rp, "avplayer.stream_headers"), "X-Token=a%26b%3Dc");
+  const std::string want_fp =
+      "{\"com.apple.fps\":{\"license\":{"
+      "\"server_url\":\"https://lic.example/fps\","
+      "\"server_certificate\":\"Q0VSVA==\","
+      "\"req_headers\":\"Authorization=Bearer%20a%26b\","
+      "\"req_data\":\"UkVRREFUQQ==\",\"wrapper\":\"cbcs\","
+      "\"unwrapper\":\"custom\","
+      "\"unwrapper_params\":{\"path_data\":\"dGVzdA==\"},"
+      "\"content_id\":\"ckc://asset\"}}}";
+  CHECK_STR(prop_or(rp, "avplayer.drm"), want_fp);
+
+  // FairPlay with only a certificate URL.
+  DrmDesc fpUrl;
+  fpUrl.type = "fairplay";
+  fpUrl.keySystem = "fairplay";
+  fpUrl.licenseUrl = "https://lic.example/fps";
+  fpUrl.serverCertUrl = "https://lic.example/cert";
+  s = base_hls();
+  s.drm = fpUrl;
+  const TranslatedStream rpUrl = translate(s, Target::Piers);
+  CHECK_STR(prop_or(rpUrl, "avplayer.drm"),
+            "{\"com.apple.fps\":{\"license\":{"
+            "\"server_url\":\"https://lic.example/fps\","
+            "\"server_certificate_url\":\"https://lic.example/cert\"}}}");
+
+  // FairPlay needs a certificate; Omega has no FairPlay path.
+  DrmDesc fpNoCert;
+  fpNoCert.type = "fairplay";
+  fpNoCert.licenseUrl = "https://lic.example/fps";
+  s = base_hls();
+  s.drm = fpNoCert;
+  for (const Target t : {Target::Omega, Target::Piers})
+  {
+    const TranslatedStream r = translate(s, t);
+    CHECK_STR(prop_or(r, "streamurl"), s.url);
+    CHECK(prop(r, "avplayer.drm") == nullptr);
+    CHECK(prop(r, "inputstream") == nullptr);
+    CHECK(has_note(r.diagnostics,
+                   t == Target::Omega ? "fairplay_unsupported"
+                                      : "drm_server_certificate_missing"));
+  }
+  DrmDesc fpCert;
+  fpCert.type = "fairplay";
+  fpCert.licenseUrl = "https://lic.example/fps";
+  fpCert.serverCert = "Q0VSVA==";
+  s = base_hls();
+  s.drm = fpCert;
+  const TranslatedStream rOmega = translate(s, Target::Omega);
+  CHECK(prop(rOmega, "streamurl") != nullptr && prop(rOmega, "avplayer.drm") == nullptr);
+  CHECK(has_note(rOmega.diagnostics, "fairplay_unsupported"));
+
+  // FairPlay is HLS only.
+  s = base_hls();
+  s.kind = StreamKind::Dash;
+  s.drm = fpCert;
+  const TranslatedStream rDash = translate(s, Target::Piers);
+  CHECK(prop(rDash, "avplayer.drm") == nullptr);
+  CHECK(has_note(rDash.diagnostics, "fairplay_requires_hls"));
+
+  // Parse the new wire fields and kind.
+  ParseDiagnostics diag;
+  const std::vector<ChannelDesc> parsed = parse_channels_json(R"JSON([
+    {"uid":9001,"number":"1","name":"DASH","stream":{"kind":"dash",
+      "url":"https://cdn/x.mpd","is_realtime":true,"drm":{
+        "type":"widevine","key_system":"com.widevine.alpha",
+        "license_url":"https://lic/x"}}},
+    {"uid":9002,"number":"2","name":"FP","stream":{"kind":"hls",
+      "url":"https://cdn/y.m3u8","is_realtime":true,"drm":{
+        "type":"fairplay","key_system":"com.apple.fps",
+        "license_url":"https://lic/fps","license_headers":{"X-Key":"v"},
+        "server_certificate_url":"https://lic/cert","content_id":"asset-1",
+        "req_data":"UkVR","wrapper":"cbcs","unwrapper":"u",
+        "unwrapper_params":{"path_data":"cGF0aA=="}}}}])JSON", diag);
+  CHECK(parsed.size() == 2);
+  if (parsed.size() == 2)
+  {
+    CHECK(parsed[0].stream.kind == StreamKind::Dash);
+    const TranslatedStream d0 = translate(parsed[0].stream, Target::Omega);
+    CHECK_STR(prop_or(d0, "mimetype"), "application/dash+xml");
+    CHECK(parsed[1].stream.drm.has_value());
+    if (parsed[1].stream.drm)
+    {
+      const DrmDesc& p = *parsed[1].stream.drm;
+      CHECK_STR(p.type, "fairplay");
+      CHECK(p.serverCertUrl.has_value() && *p.serverCertUrl == "https://lic/cert");
+      CHECK(p.contentId.has_value() && *p.contentId == "asset-1");
+      CHECK(p.reqData.has_value() && *p.reqData == "UkVR");
+      CHECK(p.wrapper.has_value() && *p.wrapper == "cbcs");
+      CHECK(p.unwrapper.has_value() && *p.unwrapper == "u");
+      CHECK(p.unwrapperParams.at("path_data") == "cGF0aA==");
+    }
+  }
+}
+
 void test_translate_fallbacks_and_overrides()
 {
   // Case 5: unknown drm.type -> plain fallback + diagnostic.
   StreamDesc s = base_hls();
   DrmDesc d;
-  d.type = "fairplay";
-  d.licenseUrl = "https://lic.example/fps";
+  d.type = "marlin";
+  d.licenseUrl = "https://lic.example/m";
   s.drm = d;
   for (const Target t : {Target::Omega, Target::Piers})
   {
     const TranslatedStream r = translate(s, t);
     CHECK_STR(prop_or(r, "streamurl"), s.url);
     CHECK(prop(r, "inputstream") == nullptr);
-    CHECK(has_note(r.diagnostics, "unknown_drm_type:fairplay"));
+    CHECK(has_note(r.diagnostics, "unknown_drm_type:marlin"));
   }
 
   // Case 6: unknown kind -> plain fallback + diagnostic.
@@ -770,6 +916,82 @@ void test_parse_epg_caps_lineups()
     CHECK_STR(u[0].stream.drm->type, "fairplay");
 }
 
+void test_mdns()
+{
+  const std::string q = mdns_query("_coax._tcp.local");
+  CHECK(q.size() == 12 + 6 + 5 + 6 + 1 + 4); // header + labels + terminator + qtype/qclass
+  CHECK(q[5] == 1 && q[7] == 0);
+  CHECK(q.find(std::string("\x05_coax\x04_tcp\x05local\0", 18)) != std::string::npos);
+
+  // Build a response with one TXT record: url=http://192.168.1.5:7780 and path=/pvr/v1.
+  auto u16 = [](std::string& out, unsigned v) {
+    out.push_back(static_cast<char>((v >> 8) & 0xFF));
+    out.push_back(static_cast<char>(v & 0xFF));
+  };
+  auto name = [](std::string& out, const char* n) {
+    std::string text(n);
+    std::size_t pos = 0;
+    while (pos < text.size())
+    {
+      const std::size_t dot = text.find('.', pos);
+      const std::size_t end = dot == std::string::npos ? text.size() : dot;
+      out.push_back(static_cast<char>(end - pos));
+      out.append(text, pos, end - pos);
+      pos = end + 1;
+    }
+    out.push_back('\0');
+  };
+  auto txt = [](std::string& out, const std::string& item) {
+    out.push_back(static_cast<char>(item.size()));
+    out.append(item);
+  };
+
+  std::string ans;
+  u16(ans, 0); u16(ans, 0x8400); u16(ans, 0); u16(ans, 1); u16(ans, 0); u16(ans, 0);
+  name(ans, "Coax test._coax._tcp.local");
+  u16(ans, 16); u16(ans, 0x8001);
+  u16(ans, 0); u16(ans, 120);
+  std::string rdata;
+  txt(rdata, "url=http://192.168.1.5:7780");
+  txt(rdata, "path=/pvr/v1");
+  u16(ans, static_cast<unsigned>(rdata.size()));
+  ans += rdata;
+
+  const std::vector<std::string> urls = mdns_urls(ans);
+  CHECK(urls.size() == 1);
+  if (urls.size() == 1)
+    CHECK_STR(urls.front(), "http://192.168.1.5:7780");
+  CHECK(mdns_urls("short").empty());
+  CHECK(mdns_urls(q).empty()); // a query, not a response
+
+  // Another service's TXT url= is ignored, and a non-http value is rejected.
+  std::string other;
+  u16(other, 0); u16(other, 0x8400); u16(other, 0); u16(other, 2); u16(other, 0); u16(other, 0);
+  for (const auto& [owner, value] : std::vector<std::pair<const char*, const char*>>{
+           {"evil.local", "url=http://192.168.1.99:7780"},
+           {"Coax test._coax._tcp.local", "url=ftp://192.168.1.5:7780"}})
+  {
+    name(other, owner);
+    u16(other, 16); u16(other, 0x8001);
+    u16(other, 0); u16(other, 120);
+    std::string item;
+    txt(item, value);
+    u16(other, static_cast<unsigned>(item.size()));
+    other += item;
+  }
+  CHECK(mdns_urls(other).empty());
+
+  // A compression pointer that loops is malformed and must not hang.
+  std::string loop;
+  u16(loop, 0); u16(loop, 0x8400); u16(loop, 0); u16(loop, 1); u16(loop, 0); u16(loop, 0);
+  loop.push_back(static_cast<char>(0xC0));
+  loop.push_back(static_cast<char>(0x0C));
+  u16(loop, 16); u16(loop, 0x8001);
+  u16(loop, 0); u16(loop, 120);
+  u16(loop, 0);
+  CHECK(mdns_urls(loop).empty());
+}
+
 struct FakeTransport : ITransport
 {
   std::map<std::string, HttpResponse> by_suffix;
@@ -869,11 +1091,13 @@ int main()
   test_translate_hls_clear();
   test_translate_drm_full();
   test_translate_drm_variants();
+  test_translate_dash_and_fairplay();
   test_translate_fallbacks_and_overrides();
   test_translate_long_license();
   test_parse_channels();
   test_parse_epg_caps_lineups();
   test_client();
+  test_mdns();
 
   std::cout << "test_core: " << g_checks << " checks, " << g_failures
             << " failures\n";

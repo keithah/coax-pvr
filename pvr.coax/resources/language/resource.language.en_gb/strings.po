@@ -15,12 +15,12 @@ msgid "General"
 msgstr "General"
 
 msgctxt "#30011"
-msgid "Coax server URL"
-msgstr "Coax server URL"
+msgid "Coax server URL (empty = find on LAN)"
+msgstr "Coax server URL (empty = find on LAN)"
 
 msgctxt "#30012"
-msgid "Lineup ID"
-msgstr "Lineup ID"
+msgid "Lineup ID (empty = first lineup)"
+msgstr "Lineup ID (empty = first lineup)"
 
 msgctxt "#30013"
 msgid "API token (reserved, unused in v1)"
@@ -30,13 +30,29 @@ msgctxt "#30600"
 msgid "Settings for this coax connection."
 msgstr "Settings for this coax connection."
 
+msgctxt "#30014"
+msgid "Coax username (remote only)"
+msgstr "Coax username (remote only)"
+
+msgctxt "#30015"
+msgid "Coax password (remote only)"
+msgstr "Coax password (remote only)"
+
 msgctxt "#30601"
-msgid "Base URL of the coax server, e.g. http://coax:7780"
-msgstr "Base URL of the coax server, e.g. http://coax:7780"
+msgid "Base URL of the coax server, e.g. http://coax:7780. Leave empty to find a coax on your local network automatically."
+msgstr "Base URL of the coax server, e.g. http://coax:7780. Leave empty to find a coax on your local network automatically."
 
 msgctxt "#30602"
-msgid "coax lineup ID shown by this instance, e.g. main"
-msgstr "coax lineup ID shown by this instance, e.g. main"
+msgid "Coax lineup ID shown by this instance, e.g. main. Leave empty to use the first lineup."
+msgstr "Coax lineup ID shown by this instance, e.g. main. Leave empty to use the first lineup."
+
+msgctxt "#30604"
+msgid "Account name on the remote coax (needed only through the Cloudflare Tunnel)."
+msgstr "Account name on the remote coax (needed only through the Cloudflare Tunnel)."
+
+msgctxt "#30605"
+msgid "Account password on the remote coax (needed only through the Cloudflare Tunnel)."
+msgstr "Account password on the remote coax (needed only through the Cloudflare Tunnel)."
 
 msgctxt "#30603"
 msgid "Reserved for a future coax auth mode. Unused in v1; sent nowhere."

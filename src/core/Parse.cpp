@@ -203,6 +203,22 @@ DrmDesc parse_drm(const Json& streamObj, ParseDiagnostics& diag)
     else
       note(diag, "drm.init_data_wrong_type");
   }
+  const auto optional_string = [&streamObj, &diag](const char* key,
+                                                   std::optional<std::string>& out) {
+    if (const Json* v = field(streamObj, key))
+    {
+      if (v->is_string())
+        out = v->get<std::string>();
+      else
+        note(diag, std::string("drm.") + key + "_wrong_type");
+    }
+  };
+  optional_string("server_certificate_url", d.serverCertUrl);
+  optional_string("content_id", d.contentId);
+  optional_string("req_data", d.reqData);
+  optional_string("wrapper", d.wrapper);
+  optional_string("unwrapper", d.unwrapper);
+  d.unwrapperParams = as_string_map(streamObj, "unwrapper_params", diag, "drm");
   return d;
 }
 
@@ -428,6 +444,10 @@ ParseDiagnostics parse_stream_kind(const std::string& s, StreamKind& out)
   else if (s == "hls")
   {
     out = StreamKind::Hls;
+  }
+  else if (s == "dash")
+  {
+    out = StreamKind::Dash;
   }
   else
   {

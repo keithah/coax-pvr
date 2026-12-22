@@ -7,6 +7,8 @@
 #include <curl/curl.h>
 #include <kodi/AddonBase.h>
 
+#include <algorithm>
+#include <cctype>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -29,6 +31,78 @@ size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
     return 0;
   body->append(ptr, total);
   return total;
+}
+
+std::string lowerOf(std::string s)
+{
+  for (char& c : s)
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
+std::string jsonEscape(const std::string& s)
+{
+  static const char* HEX = "0123456789abcdef";
+  std::string out = "\"";
+  for (const unsigned char c : s)
+  {
+    if (c == '"')
+      out += "\\\"";
+    else if (c == '\\')
+      out += "\\\\";
+    else if (c < 0x20)
+    {
+      out += "\\u00";
+      out.push_back(HEX[(c >> 4) & 0xF]);
+      out.push_back(HEX[c & 0xF]);
+    }
+    else
+      out.push_back(static_cast<char>(c));
+  }
+  out.push_back('"');
+  return out;
+}
+
+size_t headerCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
+{
+  const size_t total = size * nmemb;
+  auto* headers = static_cast<std::string*>(userdata);
+  if (headers->size() + total > 1024u * 1024u)
+    return 0;
+  headers->append(ptr, total);
+  return total;
+}
+
+// Returns "coax_session=<value>" from a response's Set-Cookie header.
+std::string sessionCookieFromHeaders(const std::string& headers)
+{
+  std::size_t pos = 0;
+  while (pos < headers.size())
+  {
+    const std::size_t nl = headers.find('\n', pos);
+    const std::size_t end = nl == std::string::npos ? headers.size() : nl;
+    std::string line = headers.substr(pos, end - pos);
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    const std::string lower = lowerOf(line);
+    const std::string prefix = "set-cookie:";
+    if (lower.compare(0, prefix.size(), prefix) == 0)
+    {
+      std::size_t p = prefix.size();
+      while (p < line.size() && (line[p] == ' ' || line[p] == '\t'))
+        ++p;
+      std::string pair = line.substr(p);
+      const std::size_t semi = pair.find(';');
+      if (semi != std::string::npos)
+        pair = pair.substr(0, semi);
+      if (pair.compare(0, 13, "coax_session=") == 0)
+        return pair;
+    }
+    if (nl == std::string::npos)
+      break;
+    pos = nl + 1;
+  }
+  return "";
 }
 
 void globalInitOnce()
@@ -101,6 +175,22 @@ core::HttpResponse CurlTransport::get(const std::string& url,
       headerList.reset(next);
     }
 
+    bool hasCookie = false;
+    for (const auto& kv : headers)
+      if (lowerOf(kv.first) == "cookie")
+        hasCookie = true;
+    if (!m_cookie.empty() && !hasCookie)
+    {
+      struct curl_slist* raw = headerList.release();
+      struct curl_slist* next = curl_slist_append(raw, ("Cookie: " + m_cookie).c_str());
+      if (next == nullptr)
+      {
+        headerList.reset(raw);
+        return core::HttpResponse{0, ""};
+      }
+      headerList.reset(next);
+    }
+
     std::string body;
     curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, writeCallback);
@@ -108,10 +198,10 @@ core::HttpResponse CurlTransport::get(const std::string& url,
     curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headerList.get());
     curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "pvr.coax/1.0");
     curl_easy_setopt(curl.get(), CURLOPT_ACCEPT_ENCODING, "");
-    // coax URLs are LAN-local; following redirects is harmless and
-    // matches what a browser/VLC would do with the same URL.
-    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl.get(), CURLOPT_MAXREDIRS, 5L);
+    // Never follow redirects on API GETs: the session cookie must not be
+    // sent to another host or path a redirect points at. Coax's API
+    // answers directly; a 3xx surfaces as an HTTP-status diagnostic.
+    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 5L);
     curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 15L);
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
@@ -137,6 +227,95 @@ core::HttpResponse CurlTransport::get(const std::string& url,
     ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: GET %s exception swallowed", url.c_str());
     return core::HttpResponse{0, ""};
   }
+}
+
+bool CurlTransport::login(const std::string& baseUrl, const std::string& username,
+                          const std::string& password)
+{
+  try
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_cookie.clear();
+    if (username.empty() || password.empty())
+      return false;
+    globalInitOnce();
+    std::string base = baseUrl;
+    while (!base.empty() && base.back() == '/')
+      base.pop_back();
+    const std::string url = base + "/api/auth/login";
+    const std::string payload = "{\"name\":" + jsonEscape(username) +
+                                ",\"password\":" + jsonEscape(password) + "}";
+
+    CurlHandle curl(curl_easy_init());
+    if (curl == nullptr)
+      return false;
+    CurlSlist headerList;
+    for (const std::string& h : {"Content-Type: application/json", "Accept: application/json"})
+    {
+      struct curl_slist* raw = headerList.release();
+      struct curl_slist* next = curl_slist_append(raw, h.c_str());
+      if (next == nullptr)
+      {
+        headerList.reset(raw);
+        return false;
+      }
+      headerList.reset(next);
+    }
+
+    std::string body, responseHeaders;
+    curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_POST, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDS, payload.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_POSTFIELDSIZE,
+                     static_cast<long>(payload.size()));
+    curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headerList.get());
+    curl_easy_setopt(curl.get(), CURLOPT_HEADERFUNCTION, headerCallback);
+    curl_easy_setopt(curl.get(), CURLOPT_HEADERDATA, &responseHeaders);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, writeCallback);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &body);
+    curl_easy_setopt(curl.get(), CURLOPT_USERAGENT, "pvr.coax/1.0");
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 5L);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, 15L);
+    curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+
+    const CURLcode rc = curl_easy_perform(curl.get());
+    long status = 0;
+    if (rc == CURLE_OK)
+      curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
+    else
+      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: sign-in to %s failed: %s", base.c_str(),
+                  curl_easy_strerror(rc));
+    if (rc != CURLE_OK)
+      return false;
+    m_cookie = sessionCookieFromHeaders(responseHeaders);
+    if (status < 200 || status >= 300 || m_cookie.empty())
+    {
+      m_cookie.clear();
+      ::kodi::Log(ADDON_LOG_WARNING,
+                  "pvr.coax: sign-in to %s failed (HTTP %ld); check username and password",
+                  base.c_str(), status);
+      return false;
+    }
+    ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: signed in to %s", base.c_str());
+    return true;
+  }
+  catch (...)
+  {
+    ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: sign-in exception swallowed");
+    return false;
+  }
+}
+
+std::string CurlTransport::cookie() const
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  return m_cookie;
+}
+
+void CurlTransport::clearSession()
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_cookie.clear();
 }
 
 } // namespace coax::kodi
