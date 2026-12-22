@@ -267,7 +267,7 @@ bool CInstanceCoax::resolveBaseLocked(std::string& base)
   const std::time_t now = std::time(nullptr);
   if (now < m_deadUntil)
     return false;
-  base = core::strip_trailing_slashes(m_serverUrl);
+  base = core::typed_server_url(m_serverUrl);
   m_baseFromDiscovery = false;
   if (base.empty())
   {

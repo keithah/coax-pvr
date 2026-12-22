@@ -343,6 +343,13 @@ void test_client()
   CHECK_STR(client.server_version(), "");
 }
 
+void test_typed_server_url()
+{
+  CHECK_STR(typed_server_url(""), "");
+  CHECK_STR(typed_server_url("192.168.1.10:7780/"), "http://192.168.1.10:7780");
+  CHECK_STR(typed_server_url("https://coax.example.com"), "https://coax.example.com");
+}
+
 // A session on `t` with a fixed clock; what it saved and told the user is kept.
 struct Desk
 {
@@ -793,6 +800,7 @@ int main()
 {
   test_header_encoder();
   test_parse_number();
+  test_typed_server_url();
   test_parse_channels();
   test_parse_epg_and_lineups();
   test_client();

@@ -37,7 +37,7 @@ std::string device_name(const std::string& host)
 void Session::configure(const std::string& base, const std::string& user,
                         const std::string& password)
 {
-  const std::string typed = strip_trailing_slashes(base);
+  const std::string typed = typed_server_url(base);
   if (m_configured && typed == m_base && user == m_user && password == m_password)
     return;
   if (!m_saved.token.empty() && (m_configured || m_saved.base != typed || m_saved.user != user))

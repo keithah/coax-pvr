@@ -36,6 +36,8 @@ struct ITransport
 };
 
 std::string strip_trailing_slashes(std::string url);
+// The Server URL setting as an address: "192.168.1.10:7780" means http.
+std::string typed_server_url(const std::string& typed);
 bool starts_with(const std::string& text, const std::string& prefix);
 
 // Points an address of coax's own (its path starts with `path`) at base, the

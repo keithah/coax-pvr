@@ -51,6 +51,12 @@ std::string strip_trailing_slashes(std::string url)
   return url;
 }
 
+std::string typed_server_url(const std::string& typed)
+{
+  const std::string url = strip_trailing_slashes(typed);
+  return url.empty() || url.find("://") != std::string::npos ? url : "http://" + url;
+}
+
 bool starts_with(const std::string& text, const std::string& prefix)
 {
   return text.compare(0, prefix.size(), prefix) == 0;
