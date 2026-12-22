@@ -260,6 +260,7 @@ void CInstanceCoax::noteFetchLocked(const core::ParseDiagnostics& diag)
   m_discoveredUrl.clear();
   m_discoveryRetry = m_deadUntil;
   m_baseFromDiscovery = false;
+  m_cacheValid = false; // its stream addresses are the lost ones
 }
 
 bool CInstanceCoax::resolveBaseLocked(std::string& base)
@@ -569,10 +570,10 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
     std::lock_guard<std::mutex> lock(m_mutex);
     const unsigned int uid = channel.GetUniqueId();
     const core::ChannelDesc* ch = findChannelLocked(uid);
-    if (ch == nullptr)
+    if (ch == nullptr || !m_cacheValid)
     {
       // One refetch on a cache miss (Kodi may ask before any
-      // GetChannels, or after a long idle), then give up.
+      // GetChannels, or after coax moved), then what there is.
       fetchChannelsLocked();
       ch = findChannelLocked(uid);
     }
