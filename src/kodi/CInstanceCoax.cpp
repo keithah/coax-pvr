@@ -85,9 +85,11 @@ CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
     m_typed = {{"server_url", m_serverUrl}, {"lineup_id", m_lineupId}, {"username", m_username}, {"password", m_password}};
 
     // A file and not a setting: Kodi answers a saved setting by calling SetInstanceSetting, under m_mutex here.
+    // GetUserPath() ends in a slash and GetUserPath(name) adds another. Kodi writes to "//" but does not open it for
+    // reading, so the stored sign-in was never read back and every start made a new device in coax.
     const std::string folder = ::kodi::addon::GetUserPath();
     const std::string path =
-        ::kodi::addon::GetUserPath("signin-" + std::to_string(instance.GetNumber()) + ".json");
+        folder + "signin-" + std::to_string(instance.GetNumber()) + ".json";
     m_session.deviceName = core::device_name(::kodi::network::GetHostname());
     m_session.save = [folder, path](const core::SavedToken& saved) {
       if (saved.token.empty())
