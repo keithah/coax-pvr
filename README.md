@@ -143,7 +143,7 @@ the first cannot be started. Once playback has started, or when the source refus
 - Check the username and password in the add-on. Passwords are case-sensitive.
 - Check that the tunnel is running in coax and that the tunnel URL opens in a browser.
 - After a wrong username or password, or when coax has no account yet, the add-on does not try again until you change
-  a setting or restart Kodi.
+  the server URL, username or password, or restart Kodi.
 - After several failed sign-ins coax refuses more attempts for 15 minutes. The add-on waits that long.
 
 **A remote channel will not play**
