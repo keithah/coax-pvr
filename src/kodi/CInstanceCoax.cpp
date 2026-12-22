@@ -153,6 +153,9 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     if (server)
     {
       m_discoveredUrl.clear();
+      // The same uid is another channel there, and Kodi would keep the guide it has until its next guide update.
+      for (const core::ChannelDesc& channel : m_channels)
+        TriggerEpgUpdate(channel.uid); // only queues a request in Kodi
       // The other server's channels: the same uid is another channel here, and a failed fetch keeps the list it had.
       m_channels.clear();
       m_channelsBase.clear();
