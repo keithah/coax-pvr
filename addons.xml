@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <addons>
-<addon id="repository.coax" name="Coax Add-ons" version="0.1.0" provider-name="Keith A. H.">
+<addon id="repository.coax" name="Coax Add-ons" version="0.1.0" provider-name="keithah">
   <requires>
     <import addon="xbmc.addon" version="12.0.0" />
   </requires>
@@ -18,6 +18,48 @@
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <platform>all</platform>
+  </extension>
+</addon>
+<!--
+  pvr.coax — scaffold template (Plan B, Task B0).
+
+  One version number for both Kodi majors, starting at 0.0.1. Kodi updates an
+  installed add-on only when it goes up.
+
+  The configuration-gating attribute is deliberately ABSENT on the
+  kodi.pvrclient extension (iptvsimple multi-instance pattern,
+  Plan B B0/B5). hdhomerun's false-valued form of that attribute is
+  single-instance only and must not be copied here.
+-->
+<addon
+  id="pvr.coax"
+  version="0.0.1"
+  name="Coax PVR Client"
+  provider-name="keithah">
+  <requires>
+<import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
+<import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.6"/>
+<import addon="kodi.binary.global.filesystem" minversion="1.1.11" version="1.1.11"/>
+<import addon="kodi.binary.global.network" minversion="1.0.0" version="1.0.4"/>
+<import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
+    <!-- inputstream.adaptive: required for clear-HLS and DRM-direct.
+         minversion is per-branch (reference: Omega iptvsimple 21.0.0;
+         Q/master iptvsimple 22.0.0) — set it when the Omega/Piers
+         branches are cut; do not guess it here. -->
+    <import addon="inputstream.adaptive"/>
+  </requires>
+  <extension
+    point="kodi.pvrclient"
+    library_osx="pvr.coax.0.0.1.dylib"/>
+  <extension point="xbmc.addon.metadata">
+    <platform>osx-arm64</platform>
+    <license>GPL-2.0-or-later</license>
+    <source>https://github.com/keithah/coax-pvr</source>
+    <assets>
+      <icon>icon.png</icon>
+    </assets>
+    <summary lang="en_GB">Coax PVR client (live TV, EPG and channel groups from a coax server).</summary>
+    <description lang="en_GB">Live TV, EPG and channel groups from a coax server. One addon instance per coax lineup. Kodi plays the streams: MPEG-TS and HLS from coax, and encrypted channels straight from their source with keys through coax.</description>
   </extension>
 </addon>
 </addons>
