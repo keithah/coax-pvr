@@ -31,7 +31,8 @@ Coax PVR installs from the Coax add-on repository, served from this repo:
    If Kodi asks to enable the PVR client or restart, say yes.
 5. Open **Configure** on Coax PVR and fill in the settings below.
 
-The first version is 0.0.1. The repository is meant for the macOS Apple silicon (arm64) build for Kodi Piers
+The current version is 0.0.1. If you installed the earlier 21.0.0, uninstall it first: Kodi never updates to a lower
+number by itself, and 21.0.0 does not work with a current coax. The repository is meant for the macOS Apple silicon (arm64) build for Kodi Piers
 (PVR API 9.x), `pvr.coax/pvr.coax-0.0.1.zip`. For Kodi Omega (PVR API 8.x) and the other platforms (Linux, Windows,
 Android, Intel Macs), install the zip from a CI build by hand: open the newest *Build* run under this repo's
 **Actions** tab, download the artifact named after your Kodi version and platform (a GitHub sign-in is needed), unpack

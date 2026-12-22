@@ -6,7 +6,7 @@ same shape as keithah/kodi and chorus3's dist/kodi-repository):
 
   addons.xml                                index: repository.coax + each add-on
   addons.xml.md5                            md5 of addons.xml
-  repository.coax/repository.coax-0.1.0.zip  the repository add-on
+  repository.coax/repository.coax-0.1.1.zip  the repository add-on
   repo.zip                                  copy of the repository add-on zip
                                             ("Install from zip file")
   <addon id>/<addon id>-<version>.zip       the built add-on zips
@@ -35,7 +35,7 @@ from pathlib import Path
 
 REPOSITORY_ID = "repository.coax"
 REPOSITORY_NAME = "Coax Add-ons"
-REPOSITORY_VERSION = "0.1.0"
+REPOSITORY_VERSION = "0.1.1"
 REPOSITORY_PROVIDER = "keithah"
 RAW_REPOSITORY_BASE_URL = "https://raw.githubusercontent.com/keithah/coax-pvr/main"
 GITHUB_REPOSITORY_URL = "https://github.com/keithah/coax-pvr"
@@ -78,7 +78,7 @@ def render_repository_addon_xml() -> str:
 
 
 def render_repository_changelog() -> str:
-    return f"{REPOSITORY_VERSION}\n- Initial Coax Kodi add-on repository with Coax PVR.\n"
+    return f"{REPOSITORY_VERSION}\n- Provider name.\n\n0.1.0\n- Initial Coax Kodi add-on repository with Coax PVR.\n"
 
 
 def render_addons_xml(addon_xmls: list[str]) -> str:
