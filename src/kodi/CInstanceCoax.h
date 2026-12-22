@@ -50,6 +50,7 @@
 
 #include <cstdint>
 #include <ctime>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -143,6 +144,7 @@ private:
   std::string m_lineupId;       // empty: first lineup coax offers
   std::string m_username;       // coax account, needed when coax asks for a sign-in
   std::string m_password;
+  std::map<std::string, std::string> m_typed; // the settings as Kodi sends them, in use once the last one is here
   std::string m_discoveredUrl;
   std::string m_autoLineup;
   std::string m_autoLineupBase;
@@ -151,7 +153,7 @@ private:
   // each (Kodi asks for the guide once per channel, under the same lock playback needs).
   std::time_t m_deadUntil{0};
   std::time_t m_channelsChecked{0};   // last channel fetch tried
-  bool m_reloadOwed{false};           // the server changed: Kodi still lists the other one's channels
+  bool m_reloadOwed{false};           // m_channels is not what Kodi was given last
   std::string m_channelsBase;         // the base m_channels' coax stream URLs point at
   std::string m_lineupLogged;         // "using lineup" is logged when it changes, not per call
   // The base in use came from mDNS discovery, not from the setting: it is forgotten when it stops answering.

@@ -82,6 +82,7 @@ CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
     m_lineupId = GetInstanceSettingString("lineup_id", m_lineupId);
     m_username = GetInstanceSettingString("username", m_username);
     m_password = GetInstanceSettingString("password", m_password);
+    m_typed = {{"server_url", m_serverUrl}, {"lineup_id", m_lineupId}, {"username", m_username}, {"password", m_password}};
 
     // A file and not a setting: Kodi answers a saved setting by calling SetInstanceSetting, under m_mutex here.
     const std::string folder = ::kodi::addon::GetUserPath();
@@ -125,37 +126,40 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
   try
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    std::string* const setting = settingName == "server_url"  ? &m_serverUrl
-                                 : settingName == "lineup_id" ? &m_lineupId
-                                 : settingName == "username"  ? &m_username
-                                 : settingName == "password"  ? &m_password
-                                                              : nullptr;
-    if (setting == nullptr)
+    const auto typed = m_typed.find(settingName);
+    if (typed == m_typed.end())
       return ADDON_STATUS_UNKNOWN;
-    // Kodi sends every setting on every save, changed or not.
-    const std::string value = settingValue.GetString();
-    if (*setting == value)
+    typed->second = settingValue.GetString();
+    // Kodi sends every setting on every save, changed or not, in the order of instance-settings.xml. They count
+    // together, at the last one: a request in between must not take the old account to the new server.
+    if (settingName != "password")
       return ADDON_STATUS_OK;
-    *setting = value;
+    const bool server = m_typed["server_url"] != m_serverUrl;
+    const bool lineup = m_typed["lineup_id"] != m_lineupId;
+    if (!server && !lineup && m_typed["username"] == m_username && m_typed["password"] == m_password)
+      return ADDON_STATUS_OK;
+    m_serverUrl = m_typed["server_url"];
+    m_lineupId = m_typed["lineup_id"];
+    m_username = m_typed["username"];
+    m_password = m_typed["password"];
     m_cacheValid = false;
-    if (setting == &m_lineupId)
-    {
-      m_autoLineup.clear();
-      m_lineup404Logged = false;
-      return ADDON_STATUS_OK;
-    }
-    m_session.configure(m_serverUrl, m_username, m_password);
     m_deadUntil = 0;
-    if (setting == &m_serverUrl)
+    m_discoveryRetry = 0;
+    m_autoLineup.clear();
+    m_lineup404Logged = false;
+    m_session.configure(m_serverUrl, m_username, m_password);
+    if (server)
     {
       m_discoveredUrl.clear();
-      m_discoveryRetry = 0;
       // The other server's channels: the same uid is another channel here, and a failed fetch keeps the list it had.
       m_channels.clear();
       m_channelsBase.clear();
-      m_reloadOwed = true;   // with the next guide request: the other settings of this save are still to come
-      m_channelsChecked = 0;
     }
+    // Kodi asks for the guide only of channels it has, so after a first load that failed nothing else would ask again.
+    m_reloadOwed = true;
+    m_channelsChecked = 0;
+    TriggerChannelUpdate(); // both only queue a job in Kodi
+    TriggerChannelGroupsUpdate();
     return ADDON_STATUS_OK;
   }
   catch (...)
