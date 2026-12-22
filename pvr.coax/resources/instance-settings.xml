@@ -87,21 +87,6 @@
           <control type="edit" format="string"><hidden>true</hidden></control>
         </setting>
 
-        <!--
-          RESERVED, UNUSED IN v1 (Plan B B0 / Plan A auth):
-          Plan A /pvr/v1 auth is LAN/session parity with /stream;
-          this token is sent nowhere in v1. Kept in the schema so a
-          future auth change needs no instance migration.
-        -->
-        <setting id="api_token" type="string" label="30013" help="30603">
-          <level>0</level>
-          <default></default>
-          <constraints>
-            <allowempty>true</allowempty>
-          </constraints>
-          <control type="edit" format="string" hidden="true" />
-        </setting>
-
       </group>
     </category>
   </section>

@@ -1,5 +1,5 @@
 # Kodi PVR addon strings for pvr.coax (scaffold — en_GB only).
-# Msgids 30010-30013 / 30600-30603 match resources/instance-settings.xml.
+# Msgids 30010-30015 / 30600-30605 match resources/instance-settings.xml.
 # Other languages slot in via Weblate/the Kodi translation sync later;
 # do not hand-add locales here.
 #
@@ -21,10 +21,6 @@ msgstr "Coax server URL (empty = find on LAN)"
 msgctxt "#30012"
 msgid "Lineup ID (empty = first lineup)"
 msgstr "Lineup ID (empty = first lineup)"
-
-msgctxt "#30013"
-msgid "API token (reserved, unused in v1)"
-msgstr "API token (reserved, unused in v1)"
 
 msgctxt "#30600"
 msgid "Settings for this coax connection."
@@ -53,7 +49,3 @@ msgstr "Account name on the remote coax (needed only through the Cloudflare Tunn
 msgctxt "#30605"
 msgid "Account password on the remote coax (needed only through the Cloudflare Tunnel)."
 msgstr "Account password on the remote coax (needed only through the Cloudflare Tunnel)."
-
-msgctxt "#30603"
-msgid "Reserved for a future coax auth mode. Unused in v1; sent nowhere."
-msgstr "Reserved for a future coax auth mode. Unused in v1; sent nowhere."

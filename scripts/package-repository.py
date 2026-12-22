@@ -182,6 +182,12 @@ def package_repository(root: Path, addon_zip_paths: list[Path]) -> list[str]:
         seen[addon_id] = str(zip_path)
         target = root / addon_id / f"{key}.zip"
         target.parent.mkdir(parents=True, exist_ok=True)
+        # Kodi updates an add-on only when its version goes up: a changed zip under an old version reaches nobody.
+        if target.is_file() and target.read_bytes() != zip_path.read_bytes():
+            raise PackagingError(
+                f"{target.relative_to(root).as_posix()} is already published and {zip_path} differs from it; "
+                f"bump the version in {addon_id}/addon.xml.in and build again"
+            )
         target.write_bytes(zip_path.read_bytes())
         addon_xmls.append(addon_xml)
         lines.append(f"[repository] copied {target.relative_to(root).as_posix()}")

@@ -6,19 +6,13 @@ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${PROJECT_SOURCE_DIR})
 find_package(Kodi REQUIRED)
 # NOTE (Plan B B0/B1): nlohmann/json is a pinned, vendored single header
 # (third_party/json.hpp, v3.11.3 — see third_party/README.md). It is NOT
-# fetched by CMake in this scaffold; the header must be present before the
-# core parser lands. No find_package() for it is used on purpose: the core
+# fetched by CMake. No find_package() for it is used on purpose: the core
 # stays Kodi-free and dependency-free apart from that one header.
 
 # libcurl for the adapter's CurlTransport (Plan B B3). The Kodi dev-kit
 # exposes no curl headers to addons (verified 2026-12-14, see
 # docs/B3-HEADERS.md), so this is a plain find_package in the same idiom
 # as the reference addons' pugixml/ZLIB deps.
-# TODO(B3/CI): prove find_package(CURL REQUIRED) resolves in the
-# cmake/addons Linux flow (.github/workflows/build.yml). It is the
-# expected first CI failure point; fallback if it does not resolve:
-# pvr.iptvsimple's Kodi-VFS transport (kodi::vfs::CFile), which needs
-# no curl at all.
 find_package(CURL REQUIRED)
 
 # Kodi major to build against: "Omega" (default, PVR API 8.x) or

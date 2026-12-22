@@ -17,9 +17,9 @@
 -->
 <addon
   id="pvr.coax"
-  version="21.0.0"
+  version="21.0.1"
   name="Coax PVR Client"
-  provider-name="Keith Harrison">
+  provider-name="Keith A. H.">
   <requires>@ADDON_DEPENDS@
     <!-- inputstream.adaptive: required for clear-HLS and DRM-direct.
          minversion is per-branch (reference: Omega iptvsimple 21.0.0;

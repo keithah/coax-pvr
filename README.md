@@ -86,6 +86,9 @@ The add-on signs in with `POST /api/auth/login` and keeps the `coax_session` coo
 stream requests. You need to create an account in coax first, from your home network (**Settings > Access**).
 Do not put the username or password in the URL.
 
+With a sign-in, the Kodi log can show the session cookie as part of a stream address (`...|Cookie=coax_session...`).
+Remove it before you share a log: it gives access to your coax until the session ends.
+
 If you sign in with a coax account on the local network, the add-on also uses it. On the local network you can
 leave both fields empty.
 
