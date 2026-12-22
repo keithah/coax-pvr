@@ -376,6 +376,11 @@ bool CInstanceCoax::fetchChannelsLocked()
   if (diag.failed)
     return false;
 
+  const auto same = [](const core::ChannelDesc& a, const core::ChannelDesc& b) {
+    return a.uid == b.uid && a.number == b.number && a.name == b.name && a.groups == b.groups;
+  };
+  if (!std::equal(m_channels.begin(), m_channels.end(), channels.begin(), channels.end(), same))
+    m_reloadOwed = true; // until GetChannels hands Kodi this list, whichever call fetched it
   m_channels = std::move(channels);
   m_channelsBase = base;
   m_cacheValid = true;
@@ -613,15 +618,8 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
     // channel fetch per 5 minutes, and Kodi is asked to reload only when the list really changed.
     if (std::time(nullptr) - m_channelsChecked > 300)
     {
-      const std::vector<core::ChannelDesc> before = m_channels;
-      const auto same = [](const core::ChannelDesc& a, const core::ChannelDesc& b) {
-        return a.uid == b.uid && a.number == b.number && a.name == b.name && a.groups == b.groups;
-      };
-      if (fetchChannelsLocked() &&
-          (m_reloadOwed ||
-           !std::equal(before.begin(), before.end(), m_channels.begin(), m_channels.end(), same)))
+      if (fetchChannelsLocked() && m_reloadOwed)
       {
-        m_reloadOwed = false;
         ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: the channel list changed in coax; asking Kodi to reload it");
         TriggerChannelUpdate();
         TriggerChannelGroupsUpdate();
