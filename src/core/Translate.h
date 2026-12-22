@@ -78,7 +78,8 @@ struct TranslatedStream
   std::vector<std::string> diagnostics;
 };
 
-// Pure function (B2 core API). Implementation lands in Translate.cpp.
+// Pure function (B2 core API). On Omega a property value over 1023 chars
+// adds the diagnostic `value_too_long:<property>` (Kodi would cut it).
 TranslatedStream translate(const StreamDesc& stream, Target target);
 
 } // namespace coax::core

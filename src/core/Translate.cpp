@@ -134,40 +134,6 @@ void put_stream_headers(std::map<std::string, std::string>& props, const StreamD
   }
 }
 
-std::string json_escape(const std::string& s)
-{
-  static const char* HEX = "0123456789abcdef";
-  std::string out;
-  out.push_back('"');
-  for (const unsigned char c : s)
-  {
-    switch (c)
-    {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\b': out += "\\b"; break;
-      case '\f': out += "\\f"; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
-      default:
-        if (c < 0x20)
-        {
-          out += "\\u00";
-          out.push_back(HEX[(c >> 4) & 0xF]);
-          out.push_back(HEX[c & 0xF]);
-        }
-        else
-        {
-          out.push_back(static_cast<char>(c));
-        }
-        break;
-    }
-  }
-  out.push_back('"');
-  return out;
-}
-
 // Piers single-property DRM JSON. Key order follows the pinned schema
 // exactly. Absent wire optionals are omitted (init_data,
 // server_certificate, req_headers when there are no license headers);
@@ -260,9 +226,7 @@ std::string piers_fairplay_json(const DrmDesc& drm, const std::string& keySystem
   return out;
 }
 
-} // namespace
-
-TranslatedStream translate(const StreamDesc& stream, Target target)
+TranslatedStream translate_unchecked(const StreamDesc& stream, Target target)
 {
   TranslatedStream out;
   try
@@ -514,6 +478,19 @@ TranslatedStream translate(const StreamDesc& stream, Target target)
     failed.diagnostics.push_back("translate_exception");
     return failed;
   }
+}
+
+} // namespace
+
+TranslatedStream translate(const StreamDesc& stream, Target target)
+{
+  TranslatedStream out = translate_unchecked(stream, target);
+  // Omega cuts every property value at char[1024] without a word: name the ones it will cut.
+  if (target == Target::Omega)
+    for (const auto& kv : out.properties)
+      if (kv.second.size() > kOmegaNamedValueSafe)
+        out.diagnostics.push_back("value_too_long:" + kv.first);
+  return out;
 }
 
 } // namespace coax::core

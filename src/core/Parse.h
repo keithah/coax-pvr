@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Pure helpers + tolerant parsing declarations (Plan B, Task B1).
-// Declarations only in this scaffold; implementations land in Parse.cpp
-// at B1/B4. Never throw across the Kodi ABI boundary: missing optional
+// Never throw across the Kodi ABI boundary: missing optional
 // keys, unknown kind/drm.type and wrong-typed fields resolve to the
 // defaults in Types.h, with unknown values retained where pinned.
 
@@ -9,6 +8,7 @@
 
 #include "Types.h"
 
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,6 +46,9 @@ std::string encode_header_block(const std::map<std::string, std::string>& header
 // translator and the TS pipe-string path share exactly one encoder.
 std::string url_encode_value(const std::string& value);
 
+// A JSON string literal, quotes included (bytes >= 0x20 pass through).
+std::string json_escape(const std::string& s);
+
 // --- tolerant wire parsing (Plan B B1(c)) --------------------------------
 // Defaults: is_realtime=false if absent, priority=0, bools false,
 // strings "". Unknown kind string -> StreamKind::Unknown (url retained).
@@ -54,6 +57,9 @@ std::string url_encode_value(const std::string& value);
 struct ParseDiagnostics
 {
   std::vector<std::string> notes;
+  // The whole answer is unusable (HTTP error, no answer, malformed or
+  // wrong-shaped body). A note about one field leaves this false.
+  bool failed = false;
 };
 
 ParseDiagnostics parse_stream_kind(const std::string& s, StreamKind& out);
@@ -66,6 +72,5 @@ ParseDiagnostics parse_stream_kind(const std::string& s, StreamKind& out);
 std::vector<LineupDesc> parse_lineups_json(const std::string& body, ParseDiagnostics& diag);
 std::vector<ChannelDesc> parse_channels_json(const std::string& body, ParseDiagnostics& diag);
 std::vector<EpgDesc> parse_epg_json(const std::string& body, ParseDiagnostics& diag);
-Capabilities parse_capabilities_json(const std::string& body, ParseDiagnostics& diag);
 
 } // namespace coax::core

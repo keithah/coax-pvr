@@ -4,7 +4,7 @@
 // curl). Build & run (from repo root):
 //   clang++ -std=c++17 -Isrc/core -Ithird_party tests/test_core.cpp \
 //     src/core/Parse.cpp src/core/Translate.cpp src/core/CoaxClient.cpp \
-//     -o build/test_core && ./build/test_core
+//     src/core/Mdns.cpp -o build/test_core && ./build/test_core
 //
 // Decisions pinned by this file (see translator-cases.md; REAL
 // property names corrected Dec 14 review — the original table had
@@ -32,8 +32,8 @@
 //    full-form); empty type + valid key_system uses key_system as
 //    the signal; anything else falls back plain, per case 5.
 //  * B3 prep: CoaxClient::diagnostics() by value (snapshot);
-//    parse skips empty-id lineups and uid-0 channels; EPG string
-//    season/episode ("S03E07", "3.7", "7") tolerated.
+//    parse skips empty-id lineups and uid-0 channels; a string
+//    season/episode is a wrong type (coax sends ints): note + 0.
 
 #include "CoaxClient.h"
 #include "Mdns.h"
@@ -850,40 +850,22 @@ void test_parse_epg_caps_lineups()
   CHECK(parse_epg_json("[{\"epg_uid\":1}", bad).empty());
   CHECK(has_note(bad.notes, "malformed_json"));
 
-  // String "s.e" episode tolerance (B3 prep): plain numeric strings,
-  // dotted "s.e" and "SxxExx" combined forms; combined wins.
+  // coax sends season/episode as ints: a string is a wrong type (note + 0),
+  // and a note about one field does not fail the whole answer.
   ParseDiagnostics sdiag;
   const std::vector<EpgDesc> se = parse_epg_json(
-      R"JSON([
-       {"epg_uid":21,"channel_uid":1,"start":1,"end":2,"title":"A","season":"2","episode":"5","year":2026},
-       {"epg_uid":22,"channel_uid":1,"start":1,"end":2,"title":"B","episode":"3.7"},
-       {"epg_uid":23,"channel_uid":1,"start":1,"end":2,"title":"C","episode":"S04E09"},
-       {"epg_uid":24,"channel_uid":1,"start":1,"end":2,"title":"D","episode":"bogus"}
-      ])JSON",
+      R"JSON([{"epg_uid":21,"channel_uid":1,"start":1,"end":2,"title":"A","season":"2","episode":"S04E09"}])JSON",
       sdiag);
-  CHECK(se.size() == 4);
-  if (se.size() == 4)
-  {
-    CHECK(se[0].season == 2 && se[0].episode == 5);
-    CHECK(se[1].season == 3 && se[1].episode == 7);
-    CHECK(se[2].season == 4 && se[2].episode == 9);
-    CHECK(se[3].season == 0 && se[3].episode == 0);
-  }
+  CHECK(se.size() == 1);
+  if (se.size() == 1)
+    CHECK(se[0].season == 0 && se[0].episode == 0);
+  CHECK(has_note(sdiag.notes, "epg.season_wrong_type"));
   CHECK(has_note(sdiag.notes, "epg.episode_wrong_type"));
-
-  ParseDiagnostics cdiag;
-  const Capabilities c1 =
-      parse_capabilities_json(R"JSON({"recorder":"none","recordings":false,"timers":false,"drm":true})JSON",
-                              cdiag);
-  CHECK(c1.drm);
-  CHECK_STR(c1.recorder, "none");
-  const Capabilities c2 =
-      parse_capabilities_json(R"JSON({"recorder":"none","recordings":false,"timers":false,"drm":false})JSON",
-                              cdiag);
-  CHECK(!c2.drm);
-  const Capabilities c3 = parse_capabilities_json("garbage", cdiag);
-  CHECK(!c3.drm && !c3.recordings && !c3.timers);
-  CHECK(has_note(cdiag.notes, "malformed_json"));
+  CHECK(!sdiag.failed);
+  CHECK(bad.failed); // malformed JSON above
+  ParseDiagnostics shape;
+  CHECK(parse_epg_json("{}", shape).empty());
+  CHECK(shape.failed);
 
   // Lineups with empty id are SKIPPED with a note (B3 prep).
   ParseDiagnostics skdiag;
@@ -1026,8 +1008,6 @@ void test_client()
       HttpResponse{200, kChannelsJson};
   exact.by_suffix["http://coax:7780/pvr/v1/lineups"] =
       HttpResponse{200, R"JSON([{"id":"main","name":"Main","enabled":true}])JSON"};
-  exact.by_suffix["http://coax:7780/pvr/v1/capabilities"] =
-      HttpResponse{200, R"JSON({"recorder":"none","recordings":false,"timers":false,"drm":false})JSON"};
   exact.by_suffix["http://coax:7780/pvr/v1/lineups/main/epg?channel=1001&start=10&end=20"] =
       HttpResponse{200, "[]"};
 
@@ -1040,10 +1020,8 @@ void test_client()
   CHECK(lu.size() == 1);
   CHECK_STR(exact.last_url, "http://coax:7780/pvr/v1/lineups");
 
-  const Capabilities caps = client.capabilities();
-  CHECK(!caps.drm);
-  CHECK_STR(exact.last_url, "http://coax:7780/pvr/v1/capabilities");
   CHECK(client.diagnostics().notes.empty());
+  CHECK(!client.diagnostics().failed);
 
   const std::vector<EpgDesc> e = client.epg("main", 1001, 10, 20);
   CHECK(e.empty());
@@ -1055,6 +1033,7 @@ void test_client()
       HttpResponse{404, "not json at all"};
   CHECK(client.channels("gone").empty());
   CHECK(has_note(client.diagnostics().notes, "http_status:404"));
+  CHECK(client.diagnostics().failed);
   CHECK(client.channels("main").size() == 5);
   CHECK(!has_note(client.diagnostics().notes, "http_status"));
 
@@ -1062,6 +1041,7 @@ void test_client()
   exact.throw_it = true;
   CHECK(client.channels("main").empty());
   CHECK(has_note(client.diagnostics().notes, "transport_exception"));
+  CHECK(client.diagnostics().failed);
 
   // Malformed body with HTTP 200 -> empty + parse diagnostic.
   exact.throw_it = false;
@@ -1069,6 +1049,7 @@ void test_client()
       HttpResponse{200, "{broken"};
   CHECK(client.channels("main").empty());
   CHECK(has_note(client.diagnostics().notes, "malformed_json"));
+  CHECK(client.diagnostics().failed);
 
   // diagnostics() is BY VALUE: a held snapshot is unaffected by the
   // next call (per-call reset still applies to the/client's copy).
@@ -1079,6 +1060,70 @@ void test_client()
   CHECK(client.channels("main").size() == 5);
   CHECK(has_note(snap.notes, "malformed_json")); // snapshot unchanged
   CHECK(!has_note(client.diagnostics().notes, "malformed_json"));
+
+  // A note about one field (a null logo) is not a failed fetch: the
+  // adapter keeps the server and the channel cache.
+  exact.by_suffix["http://coax:7780/pvr/v1/lineups/soft/channels"] = HttpResponse{
+      200, R"JSON([{"uid":1,"number":"1","name":"A","logo":null,"stream":{"kind":"ts","url":"http://c/stream/a.ts"}}])JSON"};
+  CHECK(client.channels("soft").size() == 1);
+  CHECK(has_note(client.diagnostics().notes, "channel.logo_wrong_type"));
+  CHECK(!client.diagnostics().failed);
+}
+
+void test_session_and_stream_urls()
+{
+  CHECK_STR(strip_trailing_slashes("http://coax:7780//"), "http://coax:7780");
+  CHECK_STR(json_escape("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
+
+  CHECK_STR(session_cookie_from_headers(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                "SET-COOKIE:  coax_session=abc123; Path=/; HttpOnly\r\n\r\n"),
+            "coax_session=abc123");
+  CHECK_STR(session_cookie_from_headers("Set-Cookie: other=1\r\nSet-Cookie: coax_session=z\n"),
+            "coax_session=z");
+  CHECK_STR(session_cookie_from_headers("Set-Cookie: other=1; coax_session=no\r\n"), "");
+  CHECK_STR(session_cookie_from_headers(""), "");
+
+  const std::string base = "https://tunnel.example";
+  // coax's own stream: pointed at the address this client uses, and it may carry the cookie.
+  StreamDesc own = base_ts();
+  CHECK(rewrite_stream_url(own, base));
+  CHECK_STR(own.url, "https://tunnel.example/stream/abc.ts");
+  CHECK(is_own_stream(own, base));
+
+  // A provider URL with /stream/ in the middle: no rewrite, no cookie.
+  StreamDesc provider = base_hls();
+  provider.url = "https://cdn.example/live/stream/x.m3u8";
+  CHECK(!rewrite_stream_url(provider, base));
+  CHECK_STR(provider.url, "https://cdn.example/live/stream/x.m3u8");
+  CHECK(!is_own_stream(provider, base));
+
+  // A DRM manifest whose path starts with /stream/ is the provider's: untouched.
+  StreamDesc drm = base_hls();
+  drm.url = "https://cdn.example/stream/x.mpd";
+  drm.drm = full_drm();
+  CHECK(!rewrite_stream_url(drm, base));
+  CHECK_STR(drm.url, "https://cdn.example/stream/x.mpd");
+  drm.url = base + "/stream/x.mpd";
+  CHECK(!is_own_stream(drm, base));
+
+  // Another host that only starts like the base, and an empty base.
+  StreamDesc lookalike = base_ts();
+  lookalike.url = "https://tunnel.example.evil/stream/a.ts";
+  CHECK(!is_own_stream(lookalike, base));
+  CHECK(!is_own_stream(own, ""));
+  CHECK(!rewrite_stream_url(own, ""));
+}
+
+void test_translate_value_too_long()
+{
+  // Omega cuts any property value at 1024 bytes: say which, never silently.
+  StreamDesc s = base_hls();
+  s.url = "https://cdn.example/" + std::string(1100, 'u') + ".m3u8";
+  const TranslatedStream omega = translate(s, Target::Omega);
+  CHECK(has_note(omega.diagnostics, "value_too_long:streamurl"));
+  CHECK(!has_note(translate(s, Target::Piers).diagnostics, "value_too_long"));
+  CHECK(!has_note(translate(base_hls(), Target::Omega).diagnostics, "value_too_long"));
 }
 
 } // namespace
@@ -1098,6 +1143,8 @@ int main()
   test_parse_epg_caps_lineups();
   test_client();
   test_mdns();
+  test_session_and_stream_urls();
+  test_translate_value_too_long();
 
   std::cout << "test_core: " << g_checks << " checks, " << g_failures
             << " failures\n";

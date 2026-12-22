@@ -19,8 +19,7 @@
 //     -> [{"epg_uid":int,"channel_uid":int,"start":int,"end":int,
 //          "title":str,"subtitle":str,"plot":str,
 //          "season":int,"episode":int,"year":int}]
-//   GET /pvr/v1/capabilities
-//     -> {"recorder":"none","recordings":false,"timers":false,"drm":false}
+//   GET /pvr/v1/capabilities is served by coax and not read by this addon.
 //
 // drm block (only fields the server has data for, always
 // type/key_system/license_url):
@@ -114,14 +113,6 @@ struct LineupDesc
   std::string id;
   std::string name;
   bool enabled = false;
-};
-
-struct Capabilities
-{
-  std::string recorder; // wire "recorder", "none" while inert
-  bool recordings = false;
-  bool timers = false;
-  bool drm = false; // Plan A: false until D-A1 sign-off AND FC data exists
 };
 
 } // namespace coax::core

@@ -41,6 +41,7 @@ bool parse_body(const std::string& body, Json& out, ParseDiagnostics& diag,
   catch (...)
   {
     note(diag, std::string(what) + ":malformed_json");
+    diag.failed = true;
     return false;
   }
 }
@@ -278,13 +279,6 @@ StreamDesc parse_stream(const Json& channelObj, const std::string& mirror,
   return out;
 }
 
-// --- string season/episode tolerance (B3 prep, Dec 14 review) --------
-// Plan A sends ints, but the addon tolerates a string episode field
-// if ever sent, with the same parse_number-style parser: "S03E07",
-// dotted "3.7" (season.episode, via parse_number) and plain "7"
-// (episode only) are accepted; anything else -> note + 0.
-bool parse_plain_int_string(const std::string& s, int& out);
-
 bool digits_to_uint(const std::string& s, unsigned& out)
 {
   if (s.empty())
@@ -299,60 +293,6 @@ bool digits_to_uint(const std::string& s, unsigned& out)
       return false;
   }
   out = static_cast<unsigned>(v);
-  return true;
-}
-
-bool parse_plain_int_string(const std::string& s, int& out)
-{
-  unsigned u = 0;
-  if (!digits_to_uint(s, u) || u > static_cast<unsigned>((std::numeric_limits<int>::max)()))
-    return false;
-  out = static_cast<int>(u);
-  return true;
-}
-
-// Accepts "S03E07"/"s3e7" (both), "3.7" dotted via parse_number
-// (both), and plain "7" (episode only; hasSeason stays false).
-bool parse_episode_string(const std::string& s, int& seasonOut, int& episodeOut,
-                          bool& hasSeason)
-{
-  hasSeason = false;
-  if (s.empty())
-    return false;
-  std::string::size_type i = 0;
-  if (s[i] == 's' || s[i] == 'S')
-    ++i;
-  const std::string::size_type seasonStart = i;
-  while (i < s.size() && s[i] >= '0' && s[i] <= '9')
-    ++i;
-  if (i > seasonStart && i < s.size() && (s[i] == 'e' || s[i] == 'E'))
-  {
-    const std::string::size_type epStart = ++i;
-    while (i < s.size() && s[i] >= '0' && s[i] <= '9')
-      ++i;
-    if (i > epStart && i == s.size() &&
-        parse_plain_int_string(s.substr(seasonStart, epStart - 1 - seasonStart), seasonOut) &&
-        parse_plain_int_string(s.substr(epStart), episodeOut))
-    {
-      hasSeason = true;
-      return true;
-    }
-    return false;
-  }
-  const NumberParts p = parse_number(s);
-  if (p.diagnostic)
-    return false;
-  if (p.major > static_cast<unsigned>((std::numeric_limits<int>::max)()) ||
-      p.minor > static_cast<unsigned>((std::numeric_limits<int>::max)()))
-    return false;
-  if (s.find('.') != std::string::npos)
-  {
-    seasonOut = static_cast<int>(p.major);
-    episodeOut = static_cast<int>(p.minor);
-    hasSeason = true;
-    return true;
-  }
-  episodeOut = static_cast<int>(p.major);
   return true;
 }
 
@@ -434,6 +374,40 @@ std::string encode_header_block(const std::map<std::string, std::string>& header
   return out;
 }
 
+std::string json_escape(const std::string& s)
+{
+  static const char* HEX = "0123456789abcdef";
+  std::string out;
+  out.push_back('"');
+  for (const unsigned char c : s)
+  {
+    switch (c)
+    {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20)
+        {
+          out += "\\u00";
+          out.push_back(HEX[(c >> 4) & 0xF]);
+          out.push_back(HEX[c & 0xF]);
+        }
+        else
+        {
+          out.push_back(static_cast<char>(c));
+        }
+        break;
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
 ParseDiagnostics parse_stream_kind(const std::string& s, StreamKind& out)
 {
   ParseDiagnostics diag;
@@ -468,6 +442,7 @@ std::vector<LineupDesc> parse_lineups_json(const std::string& body, ParseDiagnos
     if (!root.is_array())
     {
       note(diag, "lineups_not_array");
+      diag.failed = true;
       return out;
     }
     for (const Json& e : root)
@@ -492,6 +467,7 @@ std::vector<LineupDesc> parse_lineups_json(const std::string& body, ParseDiagnos
   catch (...)
   {
     note(diag, "lineups:parse_exception");
+    diag.failed = true;
   }
   return out;
 }
@@ -507,6 +483,7 @@ std::vector<ChannelDesc> parse_channels_json(const std::string& body, ParseDiagn
     if (!root.is_array())
     {
       note(diag, "channels_not_array");
+      diag.failed = true;
       return out;
     }
     for (const Json& e : root)
@@ -554,6 +531,7 @@ std::vector<ChannelDesc> parse_channels_json(const std::string& body, ParseDiagn
   catch (...)
   {
     note(diag, "channels:parse_exception");
+    diag.failed = true;
   }
   return out;
 }
@@ -569,6 +547,7 @@ std::vector<EpgDesc> parse_epg_json(const std::string& body, ParseDiagnostics& d
     if (!root.is_array())
     {
       note(diag, "epg_not_array");
+      diag.failed = true;
       return out;
     }
     for (const Json& e : root)
@@ -589,41 +568,8 @@ std::vector<EpgDesc> parse_epg_json(const std::string& body, ParseDiagnostics& d
       d.title = as_string(e, "title", diag, "epg");
       d.subtitle = as_string(e, "subtitle", diag, "epg");
       d.plot = as_string(e, "plot", diag, "epg");
-      // String season/episode tolerance (B3 prep): plain numeric
-      // strings accepted; a combined "S03E07"/"3.7" episode string
-      // sets both and wins over the season field.
-      if (const Json* sv = field(e, "season"); sv != nullptr && sv->is_string())
-      {
-        int parsed = 0;
-        if (parse_plain_int_string(sv->get<std::string>(), parsed))
-          d.season = parsed;
-        else
-          note(diag, "epg.season_wrong_type");
-      }
-      else
-      {
-        d.season = as_int(e, "season", diag, "epg");
-      }
-      if (const Json* ev = field(e, "episode"); ev != nullptr && ev->is_string())
-      {
-        int sOut = 0;
-        int eOut = 0;
-        bool hasSeason = false;
-        if (parse_episode_string(ev->get<std::string>(), sOut, eOut, hasSeason))
-        {
-          d.episode = eOut;
-          if (hasSeason)
-            d.season = sOut;
-        }
-        else
-        {
-          note(diag, "epg.episode_wrong_type");
-        }
-      }
-      else
-      {
-        d.episode = as_int(e, "episode", diag, "epg");
-      }
+      d.season = as_int(e, "season", diag, "epg");
+      d.episode = as_int(e, "episode", diag, "epg");
       d.year = as_int(e, "year", diag, "epg");
       out.push_back(d);
     }
@@ -631,31 +577,7 @@ std::vector<EpgDesc> parse_epg_json(const std::string& body, ParseDiagnostics& d
   catch (...)
   {
     note(diag, "epg:parse_exception");
-  }
-  return out;
-}
-
-Capabilities parse_capabilities_json(const std::string& body, ParseDiagnostics& diag)
-{
-  Capabilities out;
-  try
-  {
-    Json root;
-    if (!parse_body(body, root, diag, "capabilities"))
-      return out;
-    if (!root.is_object())
-    {
-      note(diag, "capabilities_not_object");
-      return out;
-    }
-    out.recorder = as_string(root, "recorder", diag, "capabilities");
-    out.recordings = as_bool(root, "recordings", diag, "capabilities");
-    out.timers = as_bool(root, "timers", diag, "capabilities");
-    out.drm = as_bool(root, "drm", diag, "capabilities");
-  }
-  catch (...)
-  {
-    note(diag, "capabilities:parse_exception");
+    diag.failed = true;
   }
   return out;
 }
