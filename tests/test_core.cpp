@@ -525,6 +525,19 @@ void test_session_servers()
   for (const Request& r : t.requests)
     CHECK(!starts_with(r.url, other) || !r.has_token());
 
+  // Signed in to B, a stream kept from A gets nothing of B's.
+  t.guard = "of-b";
+  t.answers["POST " + other + "/client/v1/login"] = {200, "{\"token\":\"of-b\"}"};
+  d.session.configure(other, "Sam", "changed");
+  CoaxClient(other, d.session).lineups();
+  CHECK_STR(d.session.authorization(other), "Bearer of-b");
+  t.requests.clear();
+  const TranslatedStream kept =
+      play(fixture_channel("channel-ts.json"), kBase, d.session, {Target::Omega, false, true});
+  CHECK_STR(prop_or(kept, "streamurl"), "http://coax:7780/stream/u1.ts");
+  play(fixture_channel("channel-widevine.json"), kBase, d.session, {Target::Omega, false, true});
+  CHECK(t.requests.size() == 1 && !t.requests[0].has_token());
+
   CHECK_STR(device_name(""), "Kodi");
   CHECK_STR(device_name(std::string(57, 'a')), "Kodi (" + std::string(57, 'a') + ")");
   CHECK_STR(device_name(std::string(56, 'a') + "\xC3\xA9"), "Kodi (" + std::string(56, 'a') + ")");

@@ -150,6 +150,11 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     {
       m_discoveredUrl.clear();
       m_discoveryRetry = 0;
+      // The other server's channels: the same uid is another channel here, and a failed fetch keeps the list it had.
+      m_channels.clear();
+      m_channelsBase.clear();
+      m_reloadOwed = true;   // with the next guide request: the other settings of this save are still to come
+      m_channelsChecked = 0;
     }
     return ADDON_STATUS_OK;
   }
@@ -430,6 +435,7 @@ PVR_ERROR CInstanceCoax::GetChannels(bool radio, ::kodi::addon::PVRChannelsResul
       return PVR_ERROR_SERVER_ERROR;
     if (!radio)
     {
+      m_reloadOwed = false;
       for (const auto& ch : m_channels)
       {
         const core::NumberParts num = core::parse_number(ch.number);
@@ -608,8 +614,10 @@ PVR_ERROR CInstanceCoax::GetEPGForChannel(int channelUid, time_t start, time_t e
         return a.uid == b.uid && a.number == b.number && a.name == b.name && a.groups == b.groups;
       };
       if (fetchChannelsLocked() &&
-          !std::equal(before.begin(), before.end(), m_channels.begin(), m_channels.end(), same))
+          (m_reloadOwed ||
+           !std::equal(before.begin(), before.end(), m_channels.begin(), m_channels.end(), same)))
       {
+        m_reloadOwed = false;
         ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: the channel list changed in coax; asking Kodi to reload it");
         TriggerChannelUpdate();
         TriggerChannelGroupsUpdate();
