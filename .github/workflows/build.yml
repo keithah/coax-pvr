@@ -91,6 +91,7 @@ jobs:
 
       - name: Configure
         run: |
+          rm -f pvr.coax/pvr.coax/*.zip # the published zip: Kodi packages everything in this folder
           root=$(pwd -W 2>/dev/null || pwd) # Windows: D:/..., not /d/...
           mkdir -p definitions/pvr.coax
           echo "pvr.coax $root/pvr.coax" > definitions/pvr.coax/pvr.coax.txt

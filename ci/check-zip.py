@@ -24,6 +24,8 @@ ELF_MACHINES = {"android-aarch64": 183, "android-armv7": 40, "linux-aarch64": 18
 def main(zip_path: str, platform: str, tag: str) -> None:
     folder = tempfile.mkdtemp()
     with zipfile.ZipFile(zip_path) as archive:
+        nested = [name for name in archive.namelist() if name.endswith(".zip")]
+        assert not nested, f"holds {nested}: delete the published zip before packaging"
         archive.extractall(folder)
     addon = os.path.join(folder, "pvr.coax")
     with open(os.path.join(addon, "addon.xml"), encoding="utf-8") as file:
