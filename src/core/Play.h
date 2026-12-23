@@ -10,6 +10,7 @@
 #include "Types.h"
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,7 @@ struct Player
   Target target = Target::Omega;
   bool fairplay = false; // AVPlayer: Piers on an Apple device
   bool widevine = true;  // false: none was found, so Widevine is tried last, else before clear streams
+  const std::set<std::uint32_t>* drmFailed = nullptr; // channels whose protected stream did not play
 };
 
 std::string base64_encode(const std::string& bytes);

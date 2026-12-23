@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "PlayerEvents.h"
+
+#include <kodi/AddonBase.h>
+#include <kodi/Filesystem.h>
+
+#include <chrono>
+#include <ctime>
+#include <map>
+#include <sstream>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using player_socket = SOCKET;
+static const player_socket kNoSocket = INVALID_SOCKET;
+static void close_player_socket(player_socket s) { closesocket(s); }
+#else
+#include <netdb.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using player_socket = int;
+static const player_socket kNoSocket = -1;
+static void close_player_socket(player_socket s) { close(s); }
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+namespace coax::kodi
+{
+namespace
+{
+
+// A channel Kodi died on is tried again after this long: Kodi or the source may have been fixed.
+constexpr std::time_t kCrashMemory = 30 * 24 * 60 * 60;
+
+// shortcut: one pair of files for all instances; name them by instance if two lineups ever share channel numbers.
+// The channel handed to Kodi and not stopped yet: still there at the next start, Kodi died playing it.
+std::string pendingPath() { return ::kodi::addon::GetUserPath() + "drm_pending"; }
+std::string crashedPath() { return ::kodi::addon::GetUserPath() + "drm_crashed"; }
+
+std::string readText(const std::string& path)
+{
+  std::string out;
+  ::kodi::vfs::CFile file;
+  if (!::kodi::vfs::FileExists(path) || !file.OpenFile(path))
+    return out;
+  char buffer[1024];
+  for (ssize_t got = 0; (got = file.Read(buffer, sizeof(buffer))) > 0 && out.size() < 65536;)
+    out.append(buffer, static_cast<size_t>(got));
+  return out;
+}
+
+void writeText(const std::string& path, const std::string& text)
+{
+  ::kodi::vfs::CreateDirectory(::kodi::addon::GetUserPath());
+  ::kodi::vfs::CFile file;
+  if (!file.OpenFileForWrite(path, true) || file.Write(text.data(), text.size()) != static_cast<ssize_t>(text.size()))
+    ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: could not write %s", path.c_str());
+}
+
+void removeFile(const std::string& path)
+{
+  if (::kodi::vfs::FileExists(path))
+    ::kodi::vfs::DeleteFile(path);
+}
+
+// shortcut: Kodi's default JSON-RPC port; read advancedsettings.xml if anyone moves it.
+// ::1 first: another program may hold the IPv4 loopback port while Kodi has the IPv6 one.
+player_socket connectToKodi()
+{
+  for (const char* host : {"::1", "127.0.0.1"})
+  {
+    addrinfo hints{};
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* found = nullptr;
+    if (::getaddrinfo(host, "9090", &hints, &found) != 0)
+      continue;
+    player_socket sock = ::socket(found->ai_family, found->ai_socktype, found->ai_protocol);
+    const bool connected =
+        sock != kNoSocket && ::connect(sock, found->ai_addr, static_cast<int>(found->ai_addrlen)) == 0;
+    ::freeaddrinfo(found);
+    if (connected)
+    {
+#ifdef SO_NOSIGPIPE
+      const int one = 1;
+      ::setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+      return sock;
+    }
+    if (sock != kNoSocket)
+      close_player_socket(sock);
+  }
+  return kNoSocket;
+}
+
+} // namespace
+
+PlayerEvents::~PlayerEvents()
+{
+  if (!m_thread.joinable())
+    return;
+  m_stop = true;
+  m_thread.join();
+  removeFile(pendingPath()); // Kodi is closing, not crashing
+}
+
+void PlayerEvents::start()
+{
+#ifdef _WIN32
+  WSADATA data;
+  WSAStartup(MAKEWORD(2, 2), &data);
+#endif
+  const std::time_t now = std::time(nullptr);
+  std::map<std::uint32_t, std::time_t> crashed; // channel, when
+  std::istringstream stored(readText(crashedPath()));
+  std::uint32_t uid = 0;
+  for (long long when = 0; stored >> uid >> when;)
+    if (now - static_cast<std::time_t>(when) < kCrashMemory)
+      crashed[uid] = static_cast<std::time_t>(when);
+  std::istringstream pending(readText(pendingPath()));
+  if (pending >> uid)
+  {
+    crashed[uid] = now;
+    ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: Kodi stopped while playing channel uid=%u over DRM; using its clear stream", uid);
+  }
+  std::string text;
+  for (const auto& [channel, when] : crashed)
+  {
+    m_watch.failed.insert(channel);
+    text += std::to_string(channel) + " " + std::to_string(static_cast<long long>(when)) + "\n";
+  }
+  if (!text.empty())
+    writeText(crashedPath(), text);
+  removeFile(pendingPath());
+  m_thread = std::thread(&PlayerEvents::run, this);
+}
+
+void PlayerEvents::handed(std::uint32_t uid, bool fallback)
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_watch.handed(fallback ? uid : 0);
+  if (fallback)
+    writeText(pendingPath(), std::to_string(uid));
+  else
+    removeFile(pendingPath());
+}
+
+std::set<std::uint32_t> PlayerEvents::failed()
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  return m_watch.failed;
+}
+
+void PlayerEvents::forget()
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_watch.handed(0);
+  m_watch.failed.clear();
+  removeFile(pendingPath());
+  removeFile(crashedPath());
+}
+
+void PlayerEvents::run()
+{
+  player_socket sock = kNoSocket;
+  std::string buffer;
+  bool warned = false;
+  while (!m_stop)
+  {
+    if (sock == kNoSocket)
+    {
+      sock = connectToKodi();
+      buffer.clear();
+      if (sock == kNoSocket)
+      {
+        if (!warned)
+          ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: cannot reach Kodi's control connection, so no DRM fallback");
+        warned = true;
+        for (int i = 0; i < 20 && !m_stop; ++i)
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        continue;
+      }
+    }
+    fd_set read;
+    FD_ZERO(&read);
+    FD_SET(sock, &read);
+    timeval wait{0, 200000};
+    if (::select(static_cast<int>(sock) + 1, &read, nullptr, nullptr, &wait) <= 0)
+      continue;
+    char chunk[4096];
+    const int got = static_cast<int>(::recv(sock, chunk, sizeof(chunk), 0));
+    if (got <= 0 || buffer.size() > 1u << 20)
+    {
+      close_player_socket(sock);
+      sock = kNoSocket;
+      continue;
+    }
+    buffer.append(chunk, static_cast<size_t>(got));
+    for (const std::string& message : core::split_json(buffer))
+    {
+      int channel = 0;
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        channel = m_watch.notification(message);
+        // Stopped, whoever stopped it: Kodi lived through this stream.
+        if (message.find("\"method\":\"Player.OnStop\"") != std::string::npos)
+          removeFile(pendingPath());
+      }
+      if (!channel)
+        continue;
+      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: the DRM stream did not play; opening the channel again");
+      // Let Kodi finish closing the failed one.
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      const std::string open = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"Player.Open\",\"params\":{\"item\":"
+                               "{\"channelid\":" +
+                               std::to_string(channel) + "}}}";
+      ::send(sock, open.data(), static_cast<int>(open.size()), MSG_NOSIGNAL);
+    }
+  }
+  if (sock != kNoSocket)
+    close_player_socket(sock);
+}
+
+} // namespace coax::kodi

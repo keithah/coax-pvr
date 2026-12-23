@@ -40,6 +40,7 @@
 #include <kodi/addon-instance/PVR.h>
 
 #include "CurlTransport.h"
+#include "PlayerEvents.h"
 #include "LocalDiscovery.h"
 #include "core/CoaxClient.h"
 #include "core/Parse.h"
@@ -173,6 +174,8 @@ private:
   // Serializes ALL core-client calls (CoaxClient is not thread-safe)
   // and guards the cache/settings above.
   std::mutex m_mutex;
+
+  PlayerEvents m_events; // last: its thread ends before the rest goes
 };
 
 } // namespace coax::kodi

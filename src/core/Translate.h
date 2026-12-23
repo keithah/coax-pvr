@@ -33,6 +33,7 @@ struct TranslatedStream
 {
   std::map<std::string, std::string> properties;
   std::vector<std::string> diagnostics;
+  bool fallback = false; // protected, and the channel has a clear stream to fall back to
 };
 
 // Any diagnostic means: this stream does not play here.
