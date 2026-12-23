@@ -20,7 +20,7 @@ struct Player
 {
   Target target = Target::Omega;
   bool fairplay = false; // AVPlayer: Piers on an Apple device
-  bool widevine = true;  // false: none was found, so Widevine is tried last, else first
+  bool widevine = true;  // false: none was found, so Widevine is tried last, else before clear streams
 };
 
 std::string base64_encode(const std::string& bytes);

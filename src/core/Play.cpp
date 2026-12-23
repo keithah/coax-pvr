@@ -95,13 +95,12 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
 {
   std::vector<StreamDesc> streams = channel.streams; // coax's order: best first
   const auto widevine = [](const StreamDesc& s) { return s.drm.type == "widevine"; };
-  // A Widevine stream goes ahead of the clear ones, so that a clear one is what a failed manifest falls back to; a
-  // FairPlay stream coax ranked higher stays there. What fails later, inside Kodi (a refused license), is not seen
-  // here and does not fall back. Without the library, Widevine goes last.
+  // Widevine streams go ahead of clear ones, so that a clear one is what a failed manifest falls back to; protected
+  // streams keep coax's order among themselves. What fails later, inside Kodi (a refused license), is not seen here
+  // and does not fall back. Without the library, Widevine goes last.
   if (player.widevine)
-    std::stable_partition(std::find_if(streams.begin(), streams.end(),
-                                       [](const StreamDesc& s) { return !s.encrypted; }),
-                          streams.end(), widevine);
+    std::stable_partition(streams.begin(), std::find_if(streams.rbegin(), streams.rend(), widevine).base(),
+                          [](const StreamDesc& s) { return s.encrypted; });
   else
     std::stable_partition(streams.begin(), streams.end(),
                           [&widevine](const StreamDesc& s) { return !widevine(s); });
