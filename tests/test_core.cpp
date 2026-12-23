@@ -685,8 +685,17 @@ void test_play_widevine()
   for (const HttpResponse& bad : {HttpResponse{424, "{}"}, HttpResponse{0, ""}})
   {
     t.answers[manifest] = bad;
-    CHECK_STR(prop_or(play(usual, kBase, d.session, kOmega), "mimetype"), "video/mp2t");
+    const TranslatedStream left = play(usual, kBase, d.session, kOmega);
+    CHECK_STR(prop_or(left, "mimetype"), "video/mp2t");
+    CHECK(has_note(left.diagnostics, "manifest_http_status:" + std::to_string(bad.status))); // tried, and first
   }
+  // A FairPlay stream coax ranked first stays ahead of the Widevine one.
+  t.answers[manifest] = {302, "", kSource};
+  ChannelDesc apple = usual;
+  apple.streams.insert(apple.streams.begin(), fixture_channel("channel-fairplay.json").streams.at(0));
+  const TranslatedStream fair = play(apple, kBase, d.session, kPiersApple);
+  CHECK(prop_or(fair, "inputstream.adaptive.license_type") != "com.widevine.alpha" &&
+        prop_or(fair, "mimetype") != "video/mp2t");
 
   // No CDM found: Widevine last, not never.
   t.answers[manifest] = {302, "", kSource};

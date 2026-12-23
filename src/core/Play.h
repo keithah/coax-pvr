@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Makes a channel playable: the first of its streams, Widevine ones ahead, this Kodi can play, with
-// what each play needs fetched (a media token, or the source's manifest).
+// Makes a channel playable: the first of its streams this Kodi can play, with
+// what each play needs fetched (a media token, or the source's manifest). coax's
+// order, except that Widevine streams go ahead of clear ones (last without the library).
 
 #pragma once
 
