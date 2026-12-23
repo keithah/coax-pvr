@@ -676,6 +676,18 @@ void test_play_widevine()
   CHECK(has_note(play(channel, kBase, d.session, kOmega).diagnostics, "value_too_long:streamurl"));
   CHECK(!play(channel, kBase, d.session, kPiers).properties.empty());
 
+  // coax lists the clear main stream first: the Widevine one is still tried first, and a manifest that is refused or
+  // never answers leaves the clear one.
+  ChannelDesc usual = both;
+  std::swap(usual.streams[0], usual.streams[1]);
+  t.answers[manifest] = {302, "", kSource};
+  CHECK_STR(prop_or(play(usual, kBase, d.session, kOmega), "streamurl"), kSource);
+  for (const HttpResponse& bad : {HttpResponse{424, "{}"}, HttpResponse{0, ""}})
+  {
+    t.answers[manifest] = bad;
+    CHECK_STR(prop_or(play(usual, kBase, d.session, kOmega), "mimetype"), "video/mp2t");
+  }
+
   // No CDM found: Widevine last, not never.
   t.answers[manifest] = {302, "", kSource};
   Player noCdm = kOmega;

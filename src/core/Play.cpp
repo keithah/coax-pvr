@@ -94,9 +94,11 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
                       const Player& player)
 {
   std::vector<StreamDesc> streams = channel.streams; // coax's order: best first
-  if (!player.widevine)
-    std::stable_partition(streams.begin(), streams.end(),
-                          [](const StreamDesc& s) { return s.drm.type != "widevine"; });
+  // Widevine streams first, so that a clear one is what a failed manifest falls back to; without the library they
+  // go last. What fails later, inside Kodi (a refused license), is not seen here and does not fall back.
+  std::stable_partition(streams.begin(), streams.end(), [&player](const StreamDesc& s) {
+    return (s.drm.type == "widevine") == player.widevine;
+  });
   std::vector<std::string> passed;
   for (StreamDesc& s : streams)
   {

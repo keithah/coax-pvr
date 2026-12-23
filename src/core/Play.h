@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Makes a channel playable: the first of its streams this Kodi can play, with
+// Makes a channel playable: the first of its streams, Widevine ones ahead, this Kodi can play, with
 // what each play needs fetched (a media token, or the source's manifest).
 
 #pragma once
@@ -19,7 +19,7 @@ struct Player
 {
   Target target = Target::Omega;
   bool fairplay = false; // AVPlayer: Piers on an Apple device
-  bool widevine = true;  // false: none was found, so Widevine is tried last
+  bool widevine = true;  // false: none was found, so Widevine is tried last, else first
 };
 
 std::string base64_encode(const std::string& bytes);
