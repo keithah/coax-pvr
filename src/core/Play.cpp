@@ -54,6 +54,19 @@ std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& s
     return "manifest_http_status:" + std::to_string(manifest.status);
   s.url = manifest.location;
 
+  // inputstream.adaptive does not follow keys that change inside a stream: it decrypts with the first
+  // one, and the noise crashes Kodi. Such a DASH manifest says it is protected and names no key.
+  // shortcut: judged from the manifest, not the segments; drop it when inputstream.adaptive can
+  // rotate keys (xbmc/inputstream.adaptive#2146).
+  if (!fairplay && s.kind == StreamKind::Dash)
+  {
+    const HttpResponse mpd = session.get(s.url, {});
+    if (mpd.status == 200 && mpd.body.find("ContentProtection") != std::string::npos &&
+        mpd.body.find("default_KID") == std::string::npos &&
+        mpd.body.find("pssh>") == std::string::npos)
+      return "rotating_keys_unsupported";
+  }
+
   if (fairplay && s.drm.serverCert.empty())
   {
     if (!starts_with(s.drm.certificateUrl, own))
