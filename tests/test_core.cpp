@@ -714,6 +714,14 @@ void test_play_widevine()
     t.answers[mpd] = fine;
     CHECK_STR(prop_or(play(rotating, kBase, d.session, kOmega), "streamurl"), kSource);
   }
+  // The source may send the request on: all the protected ones seen so far do.
+  t.answers[mpd] = {302, "", "https://edge.example/x.mpd"};
+  t.answers["GET https://edge.example/x.mpd"] = {200, "<MPD><ContentProtection/></MPD>"};
+  CHECK_STR(prop_or(play(rotating, kBase, d.session, kOmega), "mimetype"), "video/mp2t");
+  const int asked = d.asked;
+  t.answers[mpd] = {401, ""};
+  CHECK_STR(prop_or(play(rotating, kBase, d.session, kOmega), "streamurl"), kSource);
+  CHECK(d.asked == asked); // the source's 401 is not a reason to ask for coax's sign-in
   t.answers.erase(mpd);
   t.guard = guard;
   // A FairPlay stream coax ranked above the Widevine one stays above it, wherever the clear one is listed.

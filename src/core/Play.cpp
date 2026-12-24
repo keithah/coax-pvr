@@ -60,7 +60,7 @@ std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& s
   // rotate keys (xbmc/inputstream.adaptive#2146).
   if (!fairplay && s.kind == StreamKind::Dash)
   {
-    const HttpResponse mpd = session.get(s.url, {});
+    const HttpResponse mpd = session.get_source(s.url);
     if (mpd.status == 200 && mpd.body.find("ContentProtection") != std::string::npos &&
         mpd.body.find("default_KID") == std::string::npos &&
         mpd.body.find("pssh>") == std::string::npos)
