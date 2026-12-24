@@ -711,6 +711,19 @@ void test_play_widevine()
   t.answers[manifest] = {424, "{}"}; // any other reason for the clear stream leaves it as it was
   CHECK_STR(prop_or(play(copy, kBase, d.session, kOmega), "inputstream"), "inputstream.adaptive");
   t.answers[manifest] = {302, "", kSource};
+  // Clear first, because it crashed or failed before or there is no CDM: the manifest is still read.
+  const std::set<std::uint32_t> before{copy.uid};
+  Player again = kOmega;
+  again.drmFailed = &before;
+  Player bare = kOmega;
+  bare.widevine = false;
+  for (const Player& p : {again, bare})
+  {
+    CHECK(play(copy, kBase, d.session, p).properties.count("inputstream") == 0);
+    t.answers[mpd] = {200, "<MPD/>"};
+    CHECK_STR(prop_or(play(copy, kBase, d.session, p), "inputstream"), "inputstream.adaptive");
+    t.answers[mpd] = {200, "<MPD><ContentProtection/></MPD>"};
+  }
   ChannelDesc only = rotating;
   only.streams.erase(only.streams.begin());
   CHECK(play(only, kBase, d.session, kOmega).properties.empty());

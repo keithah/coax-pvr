@@ -25,6 +25,7 @@ A stream is skipped, and the next one tried, with one of these notes:
 | `no_url`, `drm_incomplete` | an address is missing, or a DRM address is not coax's own |
 | `media_token_http_status:N` | coax gave no media token (0: no answer) |
 | `manifest_http_status:N`, `certificate_http_status:N` | coax could not reach the source |
+| `rotating_keys_unsupported` | the source changes keys inside the stream; inputstream.adaptive cannot follow |
 | `value_too_long:<property>` | Omega cuts a property at 1023 characters |
 
 Without a Widevine CDM where inputstream.adaptive looks for it, Widevine streams are tried last.

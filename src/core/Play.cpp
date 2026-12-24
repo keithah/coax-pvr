@@ -122,6 +122,7 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
                           [&widevine](const StreamDesc& s) { return !widevine(s); });
   std::vector<std::string> passed;
   bool rotating = false;
+  bool tried = false; // a protected stream
   for (StreamDesc& s : streams)
   {
     std::string why = s.encrypted ? prepare_encrypted(s, base, session, player)
@@ -130,9 +131,16 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
     {
       TranslatedStream out = translate(s, player.target);
       // inputstream.adaptive stalls on the clear HLS copy of a key-changing channel; Kodi's own player does not.
-      // shortcut: only when the protected stream was tried first (not without a Widevine library).
-      if (rotating && !s.encrypted && s.kind == StreamKind::Hls)
-        out.properties.erase("inputstream");
+      if (!s.encrypted && s.kind == StreamKind::Hls)
+      {
+        // Clear came first (it failed before, or no Widevine library): ask the protected one why it would be skipped.
+        if (!tried)
+          for (StreamDesc other : streams) // a copy: preparing changes it
+            if (!rotating && other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
+              rotating = prepare_encrypted(other, base, session, player) == "rotating_keys_unsupported";
+        if (rotating)
+          out.properties.erase("inputstream");
+      }
       if (out.diagnostics.empty())
       {
         out.diagnostics = passed;
@@ -142,6 +150,7 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       }
       why = out.diagnostics.front();
     }
+    tried = tried || s.encrypted;
     rotating = rotating || why == "rotating_keys_unsupported";
     passed.push_back(why);
   }
