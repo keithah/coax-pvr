@@ -94,9 +94,19 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
                       const Player& player)
 {
   std::vector<StreamDesc> streams = channel.streams; // coax's order: best first
-  if (!player.widevine)
+  const auto widevine = [](const StreamDesc& s) { return s.drm.type == "widevine"; };
+  const auto clear = [](const StreamDesc& s) { return !s.encrypted; };
+  // Widevine streams go ahead of clear ones; protected streams keep coax's order among themselves. A channel whose
+  // protected stream did not play (player.drmFailed) gets its clear one first. Without the library, Widevine goes last.
+  const bool failed = player.drmFailed && player.drmFailed->count(channel.uid);
+  if (failed)
+    std::stable_partition(streams.begin(), streams.end(), clear);
+  else if (player.widevine)
+    std::stable_partition(streams.begin(), std::find_if(streams.rbegin(), streams.rend(), widevine).base(),
+                          [](const StreamDesc& s) { return s.encrypted; });
+  else
     std::stable_partition(streams.begin(), streams.end(),
-                          [](const StreamDesc& s) { return s.drm.type != "widevine"; });
+                          [&widevine](const StreamDesc& s) { return !widevine(s); });
   std::vector<std::string> passed;
   for (StreamDesc& s : streams)
   {
@@ -108,6 +118,8 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       if (out.diagnostics.empty())
       {
         out.diagnostics = passed;
+        // Not once it has failed: a clear stream that cannot be set up would have the two reopening for ever.
+        out.fallback = !failed && s.encrypted && std::any_of(streams.begin(), streams.end(), clear);
         return out;
       }
       why = out.diagnostics.front();

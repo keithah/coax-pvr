@@ -9,6 +9,7 @@
 // tests/translator-cases.md is the table of the properties.
 
 #include "CoaxClient.h"
+#include "DrmWatch.h"
 #include "Mdns.h"
 #include "Parse.h"
 #include "Play.h"
@@ -676,6 +677,30 @@ void test_play_widevine()
   CHECK(has_note(play(channel, kBase, d.session, kOmega).diagnostics, "value_too_long:streamurl"));
   CHECK(!play(channel, kBase, d.session, kPiers).properties.empty());
 
+  // coax lists the clear main stream first: the Widevine one is still tried first, and a manifest that is refused or
+  // never answers leaves the clear one.
+  ChannelDesc usual = both;
+  std::swap(usual.streams[0], usual.streams[1]);
+  t.answers[manifest] = {302, "", kSource};
+  CHECK_STR(prop_or(play(usual, kBase, d.session, kOmega), "streamurl"), kSource);
+  for (const HttpResponse& bad : {HttpResponse{424, "{}"}, HttpResponse{0, ""}})
+  {
+    t.answers[manifest] = bad;
+    const TranslatedStream left = play(usual, kBase, d.session, kOmega);
+    CHECK_STR(prop_or(left, "mimetype"), "video/mp2t");
+    CHECK(has_note(left.diagnostics, "manifest_http_status:" + std::to_string(bad.status))); // tried, and first
+  }
+  // A FairPlay stream coax ranked above the Widevine one stays above it, wherever the clear one is listed.
+  t.answers[manifest] = {302, "", kSource};
+  t.answers["GET " + kBase + "/client/v1/drm/3/fairplay/manifest"] = {302, "", "https://cdn.example/fair.m3u8"};
+  const StreamDesc fairplay = fixture_channel("channel-fairplay.json").streams.at(0);
+  for (const std::size_t at : {0u, 1u}) // before the clear stream, and behind it
+  {
+    ChannelDesc apple = usual;
+    apple.streams.insert(apple.streams.begin() + at, fairplay);
+    CHECK_STR(prop_or(play(apple, kBase, d.session, kPiersApple), "streamurl"), "https://cdn.example/fair.m3u8");
+  }
+
   // No CDM found: Widevine last, not never.
   t.answers[manifest] = {302, "", kSource};
   Player noCdm = kOmega;
@@ -804,10 +829,61 @@ void test_mdns()
   CHECK(mdns_urls(loop).empty());
 }
 
+void test_drm_watch()
+{
+  const std::string opened = "{\"method\":\"Player.OnPlay\",\"params\":{\"data\":{\"item\":{\"id\":7,\"type\":\"channel\"}}}}";
+  const auto stop = [](const char* end) {
+    return std::string("{\"method\":\"Player.OnStop\",\"params\":{\"data\":{\"end\":") + end +
+           ",\"item\":{\"id\":7,\"type\":\"channel\"}}}}";
+  };
+  std::string buffer = opened + stop("true") + "{\"a\":\"}\\\"{\"";
+  CHECK(split_json(buffer).size() == 2);
+  CHECK_STR(buffer, "{\"a\":\"}\\\"{\"");
+
+  DrmWatch watch;
+  watch.handed(3);
+  CHECK(watch.notification(stop("true")) == 0); // the stream before this one
+  CHECK(!watch.idle());
+  watch.notification(opened);
+  CHECK(watch.notification(stop("false")) == 0 && watch.failed.empty()); // the viewer stopped it
+  CHECK(watch.idle());
+  watch.handed(3);
+  watch.notification(opened);
+  CHECK(watch.notification(stop("true")) == 7 && watch.failed.count(3) == 1);
+  watch.handed(0);
+  watch.notification(opened);
+  CHECK(watch.notification(stop("true")) == 0);
+  watch.handed(4); // never opened, then a film plays to its end
+  std::string film = opened, ended = stop("true");
+  film.replace(film.find("channel"), 7, "movie");
+  ended.replace(ended.find("channel"), 7, "movie");
+  watch.notification(film);
+  CHECK(watch.notification(ended) == 0 && !watch.failed.count(4));
+
+  // A channel with both: the protected one first; after it failed, the clear one, and no more watching.
+  FakeTransport t;
+  Desk d(t);
+  d.session.configure(kBase, "", "");
+  ChannelDesc both = fixture_channel("channel-widevine.json");
+  both.streams.insert(both.streams.begin(), fixture_channel("channel-hls.json").streams[0]);
+  t.answers["GET " + kBase + "/client/v1/drm/3/widevine/manifest"] = {302, "", kSource};
+  Player player = kOmega;
+  const TranslatedStream drm = play(both, kBase, d.session, player);
+  CHECK(drm.fallback && drm.properties.count("inputstream.adaptive.license_type") == 1);
+  const std::set<std::uint32_t> failed{both.uid};
+  player.drmFailed = &failed;
+  CHECK(!play(both, kBase, d.session, player).fallback);
+  // The clear stream cannot be set up after all: the protected one again, but not watched, or it would loop.
+  both.streams[0].kind = StreamKind::Unknown;
+  const TranslatedStream again = play(both, kBase, d.session, player);
+  CHECK(!again.fallback && again.properties.count("inputstream.adaptive.license_type") == 1);
+}
+
 } // namespace
 
 int main()
 {
+  test_drm_watch();
   test_header_encoder();
   test_parse_number();
   test_typed_server_url();

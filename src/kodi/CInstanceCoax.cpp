@@ -112,6 +112,7 @@ CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
     };
     m_session.restore(core::parse_saved_token(readFile(path)));
     m_session.configure(m_serverUrl, m_username, m_password);
+    m_events.start();
   }
   catch (...)
   {
@@ -151,6 +152,7 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     m_session.configure(m_serverUrl, m_username, m_password);
     if (server)
     {
+      m_events.forget();
       m_discoveredUrl.clear();
       m_guideOwed = true;
       // The other server's channels: the same uid is another channel here, and a failed fetch keeps the list it had.
@@ -600,9 +602,12 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
       return PVR_ERROR_FAILED;
     }
 
-    // Kodi reports nothing back once it has the properties, so only what fails here moves on to the next stream.
-    const core::TranslatedStream translated =
-        core::play(*ch, m_channelsBase, m_session, playerOfThisKodi());
+    // Only what fails here moves on to the next stream. What fails inside Kodi, m_events sees.
+    core::Player player = playerOfThisKodi();
+    const std::set<std::uint32_t> drmFailed = m_events.failed();
+    player.drmFailed = &drmFailed;
+    const core::TranslatedStream translated = core::play(*ch, m_channelsBase, m_session, player);
+    m_events.handed(uid, translated.fallback);
     for (const auto& note : translated.diagnostics)
       ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: play uid=%u: skipped a stream: %s", uid, note.c_str());
 
