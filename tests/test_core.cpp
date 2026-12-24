@@ -724,6 +724,10 @@ void test_play_widevine()
     CHECK_STR(prop_or(play(copy, kBase, d.session, p), "inputstream"), "inputstream.adaptive");
     t.answers[mpd] = {200, "<MPD><ContentProtection/></MPD>"};
   }
+  // Another protected stream ahead of the clear one does not count as having asked.
+  ChannelDesc apple2 = copy;
+  apple2.streams.insert(apple2.streams.begin(), fixture_channel("channel-fairplay.json").streams.at(0));
+  CHECK(play(apple2, kBase, d.session, bare).properties.count("inputstream") == 0);
   ChannelDesc only = rotating;
   only.streams.erase(only.streams.begin());
   CHECK(play(only, kBase, d.session, kOmega).properties.empty());

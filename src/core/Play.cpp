@@ -122,7 +122,7 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
                           [&widevine](const StreamDesc& s) { return !widevine(s); });
   std::vector<std::string> passed;
   bool rotating = false;
-  bool tried = false; // a protected stream
+  bool tried = false; // a Widevine DASH stream, the only kind judged for changing keys
   for (StreamDesc& s : streams)
   {
     std::string why = s.encrypted ? prepare_encrypted(s, base, session, player)
@@ -150,7 +150,7 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       }
       why = out.diagnostics.front();
     }
-    tried = tried || s.encrypted;
+    tried = tried || (s.encrypted && s.drm.type == "widevine" && s.kind == StreamKind::Dash);
     rotating = rotating || why == "rotating_keys_unsupported";
     passed.push_back(why);
   }
