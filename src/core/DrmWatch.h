@@ -23,10 +23,14 @@ public:
   // One JSON-RPC notification. Returns Kodi's channel id to open again after a failure, else 0.
   int notification(const std::string& json);
 
+  bool idle() const { return !m_pending; }    // no watched stream is out
+  unsigned handovers() const { return m_handovers; } // changes with every stream handed to Kodi
+
   std::set<std::uint32_t> failed; // channels that now get their clear stream first
 
 private:
   std::uint32_t m_pending = 0;
+  unsigned m_handovers = 0;
   bool m_started = false; // the stop of the stream played before comes ahead of this one's OnPlay
 };
 

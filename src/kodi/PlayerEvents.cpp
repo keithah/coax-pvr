@@ -67,6 +67,32 @@ void removeFile(const std::string& path)
     ::kodi::vfs::DeleteFile(path);
 }
 
+// Kodi answers a ping; another program that happens to hold the port does not.
+bool answersAsKodi(player_socket sock)
+{
+  const std::string ping = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"JSONRPC.Ping\"}";
+  if (::send(sock, ping.data(), static_cast<int>(ping.size()), MSG_NOSIGNAL) < 0)
+    return false;
+  std::string answer;
+  while (answer.size() < 65536)
+  {
+    fd_set read;
+    FD_ZERO(&read);
+    FD_SET(sock, &read);
+    timeval wait{1, 0};
+    if (::select(static_cast<int>(sock) + 1, &read, nullptr, nullptr, &wait) <= 0)
+      return false;
+    char chunk[4096];
+    const int got = static_cast<int>(::recv(sock, chunk, sizeof(chunk), 0));
+    if (got <= 0)
+      return false;
+    answer.append(chunk, static_cast<size_t>(got));
+    if (answer.find("\"pong\"") != std::string::npos)
+      return true;
+  }
+  return false;
+}
+
 // shortcut: Kodi's default JSON-RPC port; read advancedsettings.xml if anyone moves it.
 // ::1 first: another program may hold the IPv4 loopback port while Kodi has the IPv6 one.
 player_socket connectToKodi()
@@ -88,7 +114,11 @@ player_socket connectToKodi()
       const int one = 1;
       ::setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
-      return sock;
+      if (answersAsKodi(sock))
+      {
+        ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: listening to Kodi's player events on %s", host);
+        return sock;
+      }
     }
     if (sock != kNoSocket)
       close_player_socket(sock);
@@ -202,11 +232,17 @@ void PlayerEvents::run()
     for (const std::string& message : core::split_json(buffer))
     {
       int channel = 0;
+      unsigned handovers = 0;
       {
         std::lock_guard<std::mutex> lock(m_mutex);
+        const bool watching = !m_watch.idle();
         channel = m_watch.notification(message);
-        // Stopped, whoever stopped it: Kodi lived through this stream.
-        if (message.find("\"method\":\"Player.OnStop\"") != std::string::npos)
+        handovers = m_watch.handovers();
+        if (watching && m_watch.idle())
+          ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: the DRM stream stopped%s", channel ? " by itself" : "");
+        // Stopped, whoever stopped it: Kodi lived through this stream. The stop of the one before it leaves
+        // the watcher waiting, and the file.
+        if (m_watch.idle() && message.find("\"method\":\"Player.OnStop\"") != std::string::npos)
           removeFile(pendingPath());
       }
       if (!channel)
@@ -214,6 +250,11 @@ void PlayerEvents::run()
       ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: the DRM stream did not play; opening the channel again");
       // Let Kodi finish closing the failed one.
       std::this_thread::sleep_for(std::chrono::seconds(1));
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_watch.handovers() != handovers)
+          continue; // the viewer has picked something else meanwhile
+      }
       const std::string open = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"Player.Open\",\"params\":{\"item\":"
                                "{\"channelid\":" +
                                std::to_string(channel) + "}}}";

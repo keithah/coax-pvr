@@ -41,6 +41,7 @@ std::vector<std::string> split_json(std::string& buffer)
 
 void DrmWatch::handed(std::uint32_t uid)
 {
+  ++m_handovers;
   m_pending = uid;
   m_started = false;
 }
@@ -57,7 +58,8 @@ int DrmWatch::notification(const std::string& json)
   if (!m_started || !has("\"method\":\"Player.OnStop\""))
     return 0;
   const std::uint32_t uid = m_pending;
-  handed(0);
+  m_pending = 0;
+  m_started = false;
   const std::size_t item = json.find("\"item\":{");
   const std::size_t id = item == std::string::npos ? item : json.find("\"id\":", item);
   if (!has("\"end\":true") || id == std::string::npos)

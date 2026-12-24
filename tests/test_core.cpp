@@ -843,8 +843,10 @@ void test_drm_watch()
   DrmWatch watch;
   watch.handed(3);
   CHECK(watch.notification(stop("true")) == 0); // the stream before this one
+  CHECK(!watch.idle());
   watch.notification(opened);
   CHECK(watch.notification(stop("false")) == 0 && watch.failed.empty()); // the viewer stopped it
+  CHECK(watch.idle());
   watch.handed(3);
   watch.notification(opened);
   CHECK(watch.notification(stop("true")) == 7 && watch.failed.count(3) == 1);
