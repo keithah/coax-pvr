@@ -12,6 +12,9 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+// windows.h renames these two, and with them Kodi's kodi::vfs functions of the same names.
+#undef CreateDirectory
+#undef DeleteFile
 using player_socket = SOCKET;
 static const player_socket kNoSocket = INVALID_SOCKET;
 static void close_player_socket(player_socket s) { closesocket(s); }
