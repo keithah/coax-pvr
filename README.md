@@ -117,8 +117,9 @@ keep coax's order among themselves. It plays the clear stream instead:
 - **At once**, when the protected stream cannot be set up (coax answers its manifest request with an error, or not at
   all).
 - **At once**, when a DASH source changes keys inside the stream (its manifest says it is protected and names no
-  key). inputstream.adaptive cannot follow such keys: it plays noise and Kodi crashes. With no clear stream the
-  channel does not play.
+  key). inputstream.adaptive cannot follow such keys: it plays noise and Kodi crashes. An HLS clear stream then
+  goes to Kodi's own player, because it stalls in inputstream.adaptive. With no clear stream the channel does not
+  play.
 - **After a failed start**, when Kodi gets the stream and it does not play, a refused license for example. The add-on
   opens the channel again, and uses the clear stream for that channel until Kodi restarts.
 - **After a crash**, when Kodi stopped while playing a protected stream (this includes a forced quit or a power cut).

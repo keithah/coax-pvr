@@ -121,6 +121,7 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
     std::stable_partition(streams.begin(), streams.end(),
                           [&widevine](const StreamDesc& s) { return !widevine(s); });
   std::vector<std::string> passed;
+  bool rotating = false;
   for (StreamDesc& s : streams)
   {
     std::string why = s.encrypted ? prepare_encrypted(s, base, session, player)
@@ -128,6 +129,10 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
     if (why.empty())
     {
       TranslatedStream out = translate(s, player.target);
+      // inputstream.adaptive stalls on the clear HLS copy of a key-changing channel; Kodi's own player does not.
+      // shortcut: only when the protected stream was tried first (not without a Widevine library).
+      if (rotating && !s.encrypted && s.kind == StreamKind::Hls)
+        out.properties.erase("inputstream");
       if (out.diagnostics.empty())
       {
         out.diagnostics = passed;
@@ -137,6 +142,7 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       }
       why = out.diagnostics.front();
     }
+    rotating = rotating || why == "rotating_keys_unsupported";
     passed.push_back(why);
   }
   return {{}, passed};

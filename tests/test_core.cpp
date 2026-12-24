@@ -702,6 +702,15 @@ void test_play_widevine()
   const TranslatedStream unkeyed = play(rotating, kBase, d.session, kOmega);
   CHECK_STR(prop_or(unkeyed, "mimetype"), "video/mp2t");
   CHECK(has_note(unkeyed.diagnostics, "rotating_keys_unsupported"));
+  // inputstream.adaptive stalls on the clear copy of these channels: Kodi's own player gets it.
+  ChannelDesc copy = rotating;
+  copy.streams[0] = fixture_channel("channel-hls.json").streams.at(0);
+  const TranslatedStream own = play(copy, kBase, d.session, kOmega);
+  CHECK_STR(prop_or(own, "mimetype"), "application/x-mpegURL");
+  CHECK(own.properties.count("inputstream") == 0);
+  t.answers[manifest] = {424, "{}"}; // any other reason for the clear stream leaves it as it was
+  CHECK_STR(prop_or(play(copy, kBase, d.session, kOmega), "inputstream"), "inputstream.adaptive");
+  t.answers[manifest] = {302, "", kSource};
   ChannelDesc only = rotating;
   only.streams.erase(only.streams.begin());
   CHECK(play(only, kBase, d.session, kOmega).properties.empty());
