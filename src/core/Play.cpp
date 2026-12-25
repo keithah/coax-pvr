@@ -158,7 +158,8 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       }
       why = out.diagnostics.front();
     }
-    tried = tried || (s.encrypted && s.drm.type == "widevine" && s.kind == StreamKind::Dash);
+    // With keyRotation on, preparing it did not look at the keys.
+    tried = tried || (!player.keyRotation && s.encrypted && s.drm.type == "widevine" && s.kind == StreamKind::Dash);
     rotating = rotating || why == "rotating_keys_unsupported";
     passed.push_back(why);
   }

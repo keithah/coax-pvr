@@ -746,6 +746,15 @@ void test_play_widevine()
   rotates.drmFailed = nullptr;
   rotates.widevine = false;
   CHECK(play(copy, kBase, d.session, rotates).properties.count("inputstream") == 0);
+  rotates.widevine = true;
+  // Nor may a protected stream that Kodi cannot take stop the question being asked for the clear one.
+  const std::string tooLong = "https://cdn.example/" + std::string(1100, 'x');
+  t.answers[manifest] = {302, "", tooLong};
+  t.answers["GET " + tooLong] = {200, "<MPD><ContentProtection/></MPD>"};
+  const TranslatedStream unfit = play(copy, kBase, d.session, rotates);
+  CHECK(has_note(unfit.diagnostics, "value_too_long:streamurl"));
+  CHECK(unfit.properties.count("inputstream") == 0);
+  t.answers[manifest] = {302, "", kSource};
   ChannelDesc only = rotating;
   only.streams.erase(only.streams.begin());
   CHECK(play(only, kBase, d.session, kOmega).properties.empty());

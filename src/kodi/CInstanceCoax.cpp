@@ -131,6 +131,9 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     std::lock_guard<std::mutex> lock(m_mutex);
     if (settingName == "key_rotation") // read at each play: nothing to sign in or load again
     {
+      // What failed or crashed before the setting was turned on is worth another try.
+      if (settingValue.GetBoolean() && !m_keyRotation)
+        m_events.forget();
       m_keyRotation = settingValue.GetBoolean();
       return ADDON_STATUS_OK;
     }
@@ -138,8 +141,8 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     if (typed == m_typed.end())
       return ADDON_STATUS_UNKNOWN;
     typed->second = settingValue.GetString();
-    // Kodi sends every setting on every save, changed or not, in the order of instance-settings.xml. They count
-    // together, at the last one: a request in between must not take the old account to the new server.
+    // Kodi sends every setting on every save, changed or not, in the order of instance-settings.xml. These count
+    // together, at the last of them: a request in between must not take the old account to the new server.
     if (settingName != "password")
       return ADDON_STATUS_OK;
     const bool server = m_typed["server_url"] != m_serverUrl;

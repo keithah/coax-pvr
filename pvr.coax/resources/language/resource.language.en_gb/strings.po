@@ -1,5 +1,5 @@
 # Kodi PVR addon strings for pvr.coax (scaffold — en_GB only).
-# Msgids 30010-30015 / 30600-30605 match resources/instance-settings.xml (30013, 30603: not used).
+# Msgids 30010-30016 / 30600-30606 match resources/instance-settings.xml (30013, 30603: not used).
 # Other languages slot in via Weblate/the Kodi translation sync later;
 # do not hand-add locales here.
 #
