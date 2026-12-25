@@ -555,7 +555,27 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
       return PVR_ERROR_FAILED;
     }
 
-    const core::TranslatedStream translated = core::translate(withSessionLocked(it->second), kCoaxTarget);
+    // The listed stream, with the session that is current now.
+    core::StreamDesc stream = withSessionLocked(it->second);
+#if COAX_KODI_TARGET == 9 && defined(__APPLE__)
+    // Kodi's AVPlayer plays FairPlay on Apple devices. Its license data
+    // lasts minutes, so coax hands it out per tune, not in the channel
+    // list. Only a DRM answer replaces the listed stream: that one is the
+    // service's own URL and never carries the coax session. Any failure
+    // plays the listed stream.
+    {
+      std::string base, lineup;
+      if (resolveConnectionLocked(base, lineup))
+      {
+        core::CoaxClient client(base, m_transport);
+        auto live = client.stream(lineup, uid, "fairplay");
+        if (live && live->drm.has_value())
+          stream = std::move(*live);
+        logDiagnostics(client.diagnostics(), "stream");
+      }
+    }
+#endif
+    const core::TranslatedStream translated = core::translate(stream, kCoaxTarget);
     for (const auto& note : translated.diagnostics)
       ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: translate uid=%u: %s", uid, note.c_str());
 

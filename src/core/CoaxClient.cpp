@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -115,6 +116,34 @@ std::vector<EpgDesc> CoaxClient::epg(const std::string& lineupId, std::uint32_t 
   {
     m_diagnostics.notes.push_back("transport_exception");
     return {};
+  }
+}
+
+std::optional<StreamDesc> CoaxClient::stream(const std::string& lineupId,
+                                             std::uint32_t channelUid, const std::string& drm)
+{
+  m_diagnostics = ParseDiagnostics{};
+  try
+  {
+    const std::string url = strip_trailing_slashes(m_baseUrl) + "/pvr/v1/lineups/" +
+                            encode_path_segment(lineupId) + "/channels/" +
+                            std::to_string(channelUid) + "/stream?drm=" +
+                            encode_path_segment(drm);
+    const HttpResponse resp = m_transport.get(url, {});
+    if (resp.status < 200 || resp.status >= 300)
+    {
+      m_diagnostics.notes.push_back("http_status:" + std::to_string(resp.status));
+      return std::nullopt;
+    }
+    StreamDesc out;
+    if (!parse_stream_json(resp.body, out, m_diagnostics))
+      return std::nullopt;
+    return out;
+  }
+  catch (...)
+  {
+    m_diagnostics.notes.push_back("transport_exception");
+    return std::nullopt;
   }
 }
 

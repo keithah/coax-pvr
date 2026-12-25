@@ -1050,6 +1050,32 @@ void test_client()
   CHECK_STR(exact.last_url,
             "http://coax:7780/pvr/v1/lineups/main/epg?channel=1001&start=10&end=20");
 
+  // Tune-time stream: one stream object, FairPlay fields kept.
+  exact.by_suffix["http://coax:7780/pvr/v1/lineups/main/channels/1001/stream?drm=fairplay"] =
+      HttpResponse{200, R"JSON({"kind":"hls","url":"https://cdn.example/m.m3u8","is_realtime":true,
+        "drm":{"type":"fairplay","key_system":"com.apple.fps","license_url":"https://lic.example/fps",
+               "server_certificate":"Q0VSVA==","req_data":"e0NIQS1CNjR9","unwrapper":"json,base64",
+               "unwrapper_params":{"path_data":"licenseData/0"}}})JSON"};
+  const std::optional<StreamDesc> live = client.stream("main", 1001, "fairplay");
+  CHECK(live.has_value());
+  CHECK_STR(live->url, "https://cdn.example/m.m3u8");
+  CHECK(live->kind == StreamKind::Hls);
+  CHECK(live->drm.has_value());
+  CHECK_STR(live->drm->licenseUrl, "https://lic.example/fps");
+  CHECK_STR(live->drm->unwrapperParams.at("path_data"), "licenseData/0");
+  const TranslatedStream liveProps = translate(*live, Target::Piers);
+  CHECK(liveProps.properties.count("avplayer.drm") == 1);
+  CHECK(liveProps.properties.at("avplayer.drm").find("\"req_data\":\"e0NIQS1CNjR9\"") != std::string::npos);
+  // No stream, a body that is not one, or no url: nothing, with a note.
+  exact.by_suffix["http://coax:7780/pvr/v1/lineups/main/channels/77/stream?drm=fairplay"] =
+      HttpResponse{404, R"JSON({"error":"unknown channel 77"})JSON"};
+  CHECK(!client.stream("main", 77, "fairplay").has_value());
+  CHECK(has_note(client.diagnostics().notes, "http_status"));
+  exact.by_suffix["http://coax:7780/pvr/v1/lineups/main/channels/5/stream?drm=fairplay"] =
+      HttpResponse{200, R"JSON({"kind":"hls"})JSON"};
+  CHECK(!client.stream("main", 5, "fairplay").has_value());
+  CHECK(has_note(client.diagnostics().notes, "stream_url_missing"));
+
   // HTTP error -> empty + diagnostic; next clean call resets diagnostics.
   exact.by_suffix["http://coax:7780/pvr/v1/lineups/gone/channels"] =
       HttpResponse{404, "not json at all"};

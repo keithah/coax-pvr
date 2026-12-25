@@ -65,6 +65,9 @@ ParseDiagnostics parse_stream_kind(const std::string& s, StreamKind& out);
 // fall back to the Types.h defaults and add a note naming the field.
 std::vector<LineupDesc> parse_lineups_json(const std::string& body, ParseDiagnostics& diag);
 std::vector<ChannelDesc> parse_channels_json(const std::string& body, ParseDiagnostics& diag);
+// One stream object, the body of .../channels/{uid}/stream. False (plus a
+// note) when the body is not a stream object with a url.
+bool parse_stream_json(const std::string& body, StreamDesc& out, ParseDiagnostics& diag);
 std::vector<EpgDesc> parse_epg_json(const std::string& body, ParseDiagnostics& diag);
 Capabilities parse_capabilities_json(const std::string& body, ParseDiagnostics& diag);
 

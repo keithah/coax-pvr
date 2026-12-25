@@ -558,6 +558,35 @@ std::vector<ChannelDesc> parse_channels_json(const std::string& body, ParseDiagn
   return out;
 }
 
+bool parse_stream_json(const std::string& body, StreamDesc& out, ParseDiagnostics& diag)
+{
+  try
+  {
+    Json root;
+    if (!parse_body(body, root, diag, "stream"))
+      return false;
+    if (!root.is_object())
+    {
+      note(diag, "stream_not_object");
+      return false;
+    }
+    Json channel = Json::object();
+    channel["stream"] = root;
+    out = parse_stream(channel, "", diag);
+    if (out.url.empty())
+    {
+      note(diag, "stream_url_missing");
+      return false;
+    }
+    return true;
+  }
+  catch (...)
+  {
+    note(diag, "stream_parse_exception");
+    return false;
+  }
+}
+
 std::vector<EpgDesc> parse_epg_json(const std::string& body, ParseDiagnostics& diag)
 {
   std::vector<EpgDesc> out;

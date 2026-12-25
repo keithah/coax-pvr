@@ -10,6 +10,7 @@
 #include "Types.h"
 
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,6 +51,13 @@ public:
   // GET {base}/pvr/v1/lineups/{lineupId}/epg?channel=&start=&end=
   std::vector<EpgDesc> epg(const std::string& lineupId, std::uint32_t channelUid,
                            std::int64_t startEpoch, std::int64_t endEpoch);
+
+  // GET {base}/pvr/v1/lineups/{lineupId}/channels/{uid}/stream?drm={drm}
+  // The channel's stream as of now, for a player that can play `drm`
+  // ("fairplay"): license data that only lasts minutes is not in
+  // channels(). Empty on any failure; the caller plays the listed stream.
+  std::optional<StreamDesc> stream(const std::string& lineupId, std::uint32_t channelUid,
+                                   const std::string& drm);
 
   // GET {base}/pvr/v1/capabilities
   Capabilities capabilities();
