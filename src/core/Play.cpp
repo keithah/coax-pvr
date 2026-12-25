@@ -54,6 +54,19 @@ std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& s
     return "manifest_http_status:" + std::to_string(manifest.status);
   s.url = manifest.location;
 
+  // inputstream.adaptive does not follow keys that change inside a stream: it decrypts with the first
+  // one, and the noise crashes Kodi. Such a DASH manifest says it is protected and names no key.
+  // shortcut: judged from the manifest, not the segments; drop it when inputstream.adaptive can
+  // rotate keys (xbmc/inputstream.adaptive#2146).
+  if (!fairplay && s.kind == StreamKind::Dash)
+  {
+    const HttpResponse mpd = session.get_source(s.url);
+    if (mpd.status == 200 && mpd.body.find("ContentProtection") != std::string::npos &&
+        mpd.body.find("default_KID") == std::string::npos &&
+        mpd.body.find("pssh>") == std::string::npos)
+      return "rotating_keys_unsupported";
+  }
+
   if (fairplay && s.drm.serverCert.empty())
   {
     if (!starts_with(s.drm.certificateUrl, own))
@@ -108,6 +121,8 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
     std::stable_partition(streams.begin(), streams.end(),
                           [&widevine](const StreamDesc& s) { return !widevine(s); });
   std::vector<std::string> passed;
+  bool rotating = false;
+  bool tried = false; // a Widevine DASH stream, the only kind judged for changing keys
   for (StreamDesc& s : streams)
   {
     std::string why = s.encrypted ? prepare_encrypted(s, base, session, player)
@@ -115,6 +130,21 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
     if (why.empty())
     {
       TranslatedStream out = translate(s, player.target);
+      // inputstream.adaptive stalls on the clear HLS copy of a key-changing channel; Kodi's own player does not,
+      // as long as it is not told the stream is realtime (with the flag it kept losing seconds).
+      if (!s.encrypted && s.kind == StreamKind::Hls)
+      {
+        // Clear came first (it failed before, or no Widevine library): ask the protected one why it would be skipped.
+        if (!tried)
+          for (StreamDesc other : streams) // a copy: preparing changes it
+            if (!rotating && other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
+              rotating = prepare_encrypted(other, base, session, player) == "rotating_keys_unsupported";
+        if (rotating)
+        {
+          out.properties.erase("inputstream");
+          out.properties.erase("isrealtimestream");
+        }
+      }
       if (out.diagnostics.empty())
       {
         out.diagnostics = passed;
@@ -124,6 +154,8 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       }
       why = out.diagnostics.front();
     }
+    tried = tried || (s.encrypted && s.drm.type == "widevine" && s.kind == StreamKind::Dash);
+    rotating = rotating || why == "rotating_keys_unsupported";
     passed.push_back(why);
   }
   return {{}, passed};
