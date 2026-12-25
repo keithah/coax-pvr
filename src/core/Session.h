@@ -50,17 +50,6 @@ public:
   void configure(const std::string& base, const std::string& user, const std::string& password);
 
   HttpResponse get(const std::string& url, const Headers& headers) override;
-  // A request to a source's own server: no token, and its 401 is not coax asking for a sign-in.
-  // Follows a few redirects, which the transport does not.
-  HttpResponse get_source(const std::string& url)
-  {
-    HttpResponse out = m_transport.get(url, {});
-    for (int hop = 0; hop < 5 && out.status / 100 == 3 &&
-                      (out.location.rfind("http://", 0) == 0 || out.location.rfind("https://", 0) == 0);
-         ++hop)
-      out = m_transport.get(out.location, {});
-    return out;
-  }
   // A plain pass-through: it adds no token. The sign-out sends the old one itself.
   HttpResponse post(const std::string& url, const std::string& body,
                     const Headers& headers) override;
