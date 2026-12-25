@@ -708,8 +708,10 @@ void test_play_widevine()
   const TranslatedStream own = play(copy, kBase, d.session, kOmega);
   CHECK_STR(prop_or(own, "mimetype"), "application/x-mpegURL");
   CHECK(own.properties.count("inputstream") == 0);
+  CHECK(own.properties.count("isrealtimestream") == 0);
   t.answers[manifest] = {424, "{}"}; // any other reason for the clear stream leaves it as it was
   CHECK_STR(prop_or(play(copy, kBase, d.session, kOmega), "inputstream"), "inputstream.adaptive");
+  CHECK_STR(prop_or(play(copy, kBase, d.session, kOmega), "isrealtimestream"), "true");
   t.answers[manifest] = {302, "", kSource};
   // Clear first, because it crashed or failed before or there is no CDM: the manifest is still read.
   const std::set<std::uint32_t> before{copy.uid};
@@ -720,6 +722,7 @@ void test_play_widevine()
   for (const Player& p : {again, bare})
   {
     CHECK(play(copy, kBase, d.session, p).properties.count("inputstream") == 0);
+    CHECK(play(copy, kBase, d.session, p).properties.count("isrealtimestream") == 0);
     t.answers[mpd] = {200, "<MPD/>"};
     CHECK_STR(prop_or(play(copy, kBase, d.session, p), "inputstream"), "inputstream.adaptive");
     t.answers[mpd] = {200, "<MPD><ContentProtection/></MPD>"};
@@ -728,6 +731,7 @@ void test_play_widevine()
   ChannelDesc apple2 = copy;
   apple2.streams.insert(apple2.streams.begin(), fixture_channel("channel-fairplay.json").streams.at(0));
   CHECK(play(apple2, kBase, d.session, bare).properties.count("inputstream") == 0);
+  CHECK(play(apple2, kBase, d.session, bare).properties.count("isrealtimestream") == 0);
   ChannelDesc only = rotating;
   only.streams.erase(only.streams.begin());
   CHECK(play(only, kBase, d.session, kOmega).properties.empty());

@@ -130,7 +130,8 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
     if (why.empty())
     {
       TranslatedStream out = translate(s, player.target);
-      // inputstream.adaptive stalls on the clear HLS copy of a key-changing channel; Kodi's own player does not.
+      // inputstream.adaptive stalls on the clear HLS copy of a key-changing channel; Kodi's own player does not,
+      // as long as it is not told the stream is realtime (with the flag it kept losing seconds).
       if (!s.encrypted && s.kind == StreamKind::Hls)
       {
         // Clear came first (it failed before, or no Widevine library): ask the protected one why it would be skipped.
@@ -139,7 +140,10 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
             if (!rotating && other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
               rotating = prepare_encrypted(other, base, session, player) == "rotating_keys_unsupported";
         if (rotating)
+        {
           out.properties.erase("inputstream");
+          out.properties.erase("isrealtimestream");
+        }
       }
       if (out.diagnostics.empty())
       {
