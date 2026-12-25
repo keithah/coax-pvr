@@ -87,6 +87,13 @@
           <control type="edit" format="string"><hidden>true</hidden></control>
         </setting>
 
+        <!-- off: a stock inputstream.adaptive crashes Kodi on keys that change inside a stream -->
+        <setting id="key_rotation" type="boolean" label="30016" help="30606">
+          <level>2</level>
+          <default>false</default>
+          <control type="toggle" />
+        </setting>
+
       </group>
     </category>
   </section>

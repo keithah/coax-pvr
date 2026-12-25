@@ -81,6 +81,7 @@ CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
     m_lineupId = GetInstanceSettingString("lineup_id", m_lineupId);
     m_username = GetInstanceSettingString("username", m_username);
     m_password = GetInstanceSettingString("password", m_password);
+    m_keyRotation = GetInstanceSettingBoolean("key_rotation", m_keyRotation);
     m_typed = {{"server_url", m_serverUrl}, {"lineup_id", m_lineupId}, {"username", m_username}, {"password", m_password}};
 
     // A file and not a setting: Kodi answers a saved setting by calling SetInstanceSetting, under m_mutex here.
@@ -128,6 +129,11 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
   try
   {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (settingName == "key_rotation") // read at each play: nothing to sign in or load again
+    {
+      m_keyRotation = settingValue.GetBoolean();
+      return ADDON_STATUS_OK;
+    }
     const auto typed = m_typed.find(settingName);
     if (typed == m_typed.end())
       return ADDON_STATUS_UNKNOWN;
@@ -606,6 +612,7 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
     core::Player player = playerOfThisKodi();
     const std::set<std::uint32_t> drmFailed = m_events.failed();
     player.drmFailed = &drmFailed;
+    player.keyRotation = m_keyRotation;
     const core::TranslatedStream translated = core::play(*ch, m_channelsBase, m_session, player);
     m_events.handed(uid, translated.fallback);
     for (const auto& note : translated.diagnostics)

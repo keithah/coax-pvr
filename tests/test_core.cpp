@@ -690,6 +690,84 @@ void test_play_widevine()
     CHECK_STR(prop_or(left, "mimetype"), "video/mp2t");
     CHECK(has_note(left.diagnostics, "manifest_http_status:" + std::to_string(bad.status))); // tried, and first
   }
+  // Keys that change inside the stream crash inputstream.adaptive: a DASH manifest that protects
+  // but names no key leaves the clear stream, and nothing at all when there is none.
+  ChannelDesc rotating = usual;
+  const std::string guard = t.guard;
+  t.guard.clear(); // the source is not coax: it asks for no sign-in
+  rotating.streams[1].kind = StreamKind::Dash;
+  t.answers[manifest] = {302, "", kSource};
+  const std::string mpd = "GET " + std::string(kSource);
+  t.answers[mpd] = {200, "<MPD><ContentProtection schemeIdUri=\"urn:mpeg:dash:mp4protection:2011\"/></MPD>"};
+  const TranslatedStream unkeyed = play(rotating, kBase, d.session, kOmega);
+  CHECK_STR(prop_or(unkeyed, "mimetype"), "video/mp2t");
+  CHECK(has_note(unkeyed.diagnostics, "rotating_keys_unsupported"));
+  // inputstream.adaptive stalls on the clear copy of these channels: Kodi's own player gets it.
+  ChannelDesc copy = rotating;
+  copy.streams[0] = fixture_channel("channel-hls.json").streams.at(0);
+  const TranslatedStream own = play(copy, kBase, d.session, kOmega);
+  CHECK_STR(prop_or(own, "mimetype"), "application/x-mpegURL");
+  CHECK(own.properties.count("inputstream") == 0);
+  CHECK(own.properties.count("isrealtimestream") == 0);
+  t.answers[manifest] = {424, "{}"}; // any other reason for the clear stream leaves it as it was
+  CHECK_STR(prop_or(play(copy, kBase, d.session, kOmega), "inputstream"), "inputstream.adaptive");
+  CHECK_STR(prop_or(play(copy, kBase, d.session, kOmega), "isrealtimestream"), "true");
+  t.answers[manifest] = {302, "", kSource};
+  // Clear first, because it crashed or failed before or there is no CDM: the manifest is still read.
+  const std::set<std::uint32_t> before{copy.uid};
+  Player again = kOmega;
+  again.drmFailed = &before;
+  Player bare = kOmega;
+  bare.widevine = false;
+  for (const Player& p : {again, bare})
+  {
+    CHECK(play(copy, kBase, d.session, p).properties.count("inputstream") == 0);
+    CHECK(play(copy, kBase, d.session, p).properties.count("isrealtimestream") == 0);
+    t.answers[mpd] = {200, "<MPD/>"};
+    CHECK_STR(prop_or(play(copy, kBase, d.session, p), "inputstream"), "inputstream.adaptive");
+    t.answers[mpd] = {200, "<MPD><ContentProtection/></MPD>"};
+  }
+  // Another protected stream ahead of the clear one does not count as having asked.
+  ChannelDesc apple2 = copy;
+  apple2.streams.insert(apple2.streams.begin(), fixture_channel("channel-fairplay.json").streams.at(0));
+  CHECK(play(apple2, kBase, d.session, bare).properties.count("inputstream") == 0);
+  CHECK(play(apple2, kBase, d.session, bare).properties.count("isrealtimestream") == 0);
+  // With an inputstream.adaptive that rotates keys the protected stream plays, and a failure still has the clear one.
+  Player rotates = kOmega;
+  rotates.keyRotation = true;
+  const TranslatedStream keyed = play(copy, kBase, d.session, rotates);
+  CHECK_STR(prop_or(keyed, "streamurl"), kSource);
+  CHECK(keyed.properties.count("inputstream.adaptive.license_type") == 1);
+  CHECK(keyed.fallback);
+  rotates.drmFailed = &before;
+  const TranslatedStream refused = play(copy, kBase, d.session, rotates);
+  CHECK(refused.properties.count("inputstream") == 0);
+  CHECK(refused.properties.count("isrealtimestream") == 0);
+  rotates.drmFailed = nullptr;
+  rotates.widevine = false;
+  CHECK(play(copy, kBase, d.session, rotates).properties.count("inputstream") == 0);
+  ChannelDesc only = rotating;
+  only.streams.erase(only.streams.begin());
+  CHECK(play(only, kBase, d.session, kOmega).properties.empty());
+  // A named key, a PSSH in the manifest, an unprotected or an unread manifest keep the protected one.
+  for (const HttpResponse& fine :
+       {HttpResponse{200, "<ContentProtection cenc:default_KID=\"0\"/>"},
+        HttpResponse{200, "<ContentProtection><cenc:pssh>AA</cenc:pssh></ContentProtection>"},
+        HttpResponse{200, "<MPD/>"}, HttpResponse{404, "<ContentProtection/>"}})
+  {
+    t.answers[mpd] = fine;
+    CHECK_STR(prop_or(play(rotating, kBase, d.session, kOmega), "streamurl"), kSource);
+  }
+  // The source may send the request on: all the protected ones seen so far do.
+  t.answers[mpd] = {302, "", "https://edge.example/x.mpd"};
+  t.answers["GET https://edge.example/x.mpd"] = {200, "<MPD><ContentProtection/></MPD>"};
+  CHECK_STR(prop_or(play(rotating, kBase, d.session, kOmega), "mimetype"), "video/mp2t");
+  const int asked = d.asked;
+  t.answers[mpd] = {401, ""};
+  CHECK_STR(prop_or(play(rotating, kBase, d.session, kOmega), "streamurl"), kSource);
+  CHECK(d.asked == asked); // the source's 401 is not a reason to ask for coax's sign-in
+  t.answers.erase(mpd);
+  t.guard = guard;
   // A FairPlay stream coax ranked above the Widevine one stays above it, wherever the clear one is listed.
   t.answers[manifest] = {302, "", kSource};
   t.answers["GET " + kBase + "/client/v1/drm/3/fairplay/manifest"] = {302, "", "https://cdn.example/fair.m3u8"};

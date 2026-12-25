@@ -147,7 +147,7 @@ core::HttpResponse CurlTransport::request(const std::string& url, const std::str
     const CURLcode rc = curl_easy_perform(curl);
     if (rc != CURLE_OK)
     {
-      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: request to %s failed: %s", url.c_str(),
+      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: request to %s failed: %s", url.substr(0, url.find('?')).c_str(), // a source's query may be signed
                   curl_easy_strerror(rc));
       return core::HttpResponse{0, ""};
     }
@@ -159,7 +159,7 @@ core::HttpResponse CurlTransport::request(const std::string& url, const std::str
   }
   catch (...)
   {
-    ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: request to %s exception swallowed", url.c_str());
+    ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: request to %s exception swallowed", url.substr(0, url.find('?')).c_str());
     return core::HttpResponse{0, ""};
   }
 }
