@@ -18,19 +18,21 @@ jobs:
   build:
     name: ${{ matrix.kodi }} ${{ matrix.platform.name }}
     runs-on: ${{ matrix.platform.os }}
+    container: ${{ matrix.platform.container }}
     strategy:
       fail-fast: false
       matrix:
         kodi: [Omega, Piers]
         platform:
-          # The oldest Ubuntu runner: the zip loads only on a glibc at least as new.
-          - { name: linux-x86_64, os: ubuntu-22.04, tag: linux }
+          # The runners coax clients uses, except ARM64 Linux (it has none) and macOS.
+          # The oldest Ubuntu: the zip loads only on a glibc at least as new, hence the container.
+          - { name: linux-x86_64, os: lizard-small-ubuntu-2404, container: "ubuntu:22.04", tag: linux }
           - { name: linux-aarch64, os: ubuntu-22.04-arm, tag: linux }
           - { name: osx-arm64, os: macos-15, tag: osx-arm64, macos: "11.0" }
           - { name: osx-x86_64, os: macos-15-intel, tag: osx-x86_64, macos: "10.15" }
-          - { name: windows-x86_64, os: windows-2022, tag: windows-x86_64, triplet: x64-windows-static-md }
-          - { name: android-aarch64, os: ubuntu-24.04, tag: android-aarch64, triplet: arm64-android, abi: arm64-v8a }
-          - { name: android-armv7, os: ubuntu-24.04, tag: android-armv7, triplet: arm-neon-android, abi: armeabi-v7a }
+          - { name: windows-x86_64, os: avrea-windows-2025-2-vcpu, tag: windows-x86_64, triplet: x64-windows-static-md }
+          - { name: android-aarch64, os: lizard-medium-ubuntu-2404, tag: android-aarch64, triplet: arm64-android, abi: arm64-v8a }
+          - { name: android-armv7, os: lizard-medium-ubuntu-2404, tag: android-armv7, triplet: arm-neon-android, abi: armeabi-v7a }
     defaults:
       run:
         shell: bash
@@ -42,6 +44,18 @@ jobs:
       NDK_VERSION: 28.2.13676358
       ANDROID_API: ${{ matrix.kodi == 'Omega' && 21 || 24 }}
     steps:
+      # A bare container has neither git nor a compiler, and no sudo.
+      - name: Install the build tools
+        if: matrix.platform.tag == 'linux' || matrix.platform.abi
+        run: |
+          sudo=$(command -v sudo || true)
+          $sudo apt-get update -q
+          $sudo apt-get install -qy --no-install-recommends ca-certificates git cmake g++ make python3 pkg-config \
+            curl zip unzip tar libcurl4-openssl-dev
+          [ -z "${{ matrix.platform.abi }}" ] || {
+            $sudo apt-get install -qy --no-install-recommends openjdk-21-jdk-headless
+            echo "JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64" >> "$GITHUB_ENV"
+          }
       - name: Checkout Kodi's add-on build system
         uses: actions/checkout@v5
         with:
@@ -57,6 +71,9 @@ jobs:
         with:
           path: pvr.coax
 
+      - name: Repository index test
+        if: matrix.platform.name == 'linux-x86_64' && matrix.kodi == 'Piers'
+        run: python3 pvr.coax/tests/test_repository.py
       - name: Core unit tests
         run: |
           case "$RUNNER_OS" in Linux) cxx=g++ ;; *) cxx=clang++ ;; esac
@@ -64,10 +81,15 @@ jobs:
             pvr.coax/tests/test_core.cpp pvr.coax/src/core/*.cpp -o test_core.exe
           ./test_core.exe
 
-      - name: Install libcurl headers
-        if: matrix.platform.tag == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
-
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        if: matrix.platform.abi
+      - name: vcpkg, where the runner has none
+        if: matrix.platform.triplet
+        run: |
+          [ -n "${VCPKG_INSTALLATION_ROOT:-}" ] && exit 0
+          git clone -q https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_INSTALLATION_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
       - name: Install the Android NDK
         if: matrix.platform.abi
         run: |
@@ -91,7 +113,6 @@ jobs:
 
       - name: Configure
         run: |
-          rm -f pvr.coax/pvr.coax/*.zip # the published zip: Kodi packages everything in this folder
           root=$(pwd -W 2>/dev/null || pwd) # Windows: D:/..., not /d/...
           mkdir -p definitions/pvr.coax
           echo "pvr.coax $root/pvr.coax" > definitions/pvr.coax/pvr.coax.txt

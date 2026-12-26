@@ -12,7 +12,7 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.1"
+  version="0.0.2"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>@ADDON_DEPENDS@

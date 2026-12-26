@@ -1,28 +1,21 @@
 #!/usr/bin/env python3
 """Package the Kodi add-on repository payload for coax-pvr.
 
-Writes the repository layout Kodi reads from the repository add-on (the
-same shape as keithah/kodi and chorus3's dist/kodi-repository):
+Writes the repository layout Kodi reads from the repository add-on:
 
-  addons.xml                                index: repository.coax + each add-on
-  addons.xml.md5                            md5 of addons.xml
-  repository.coax/repository.coax-0.1.1.zip  the repository add-on
-  repo.zip                                  copy of the repository add-on zip
-                                            ("Install from zip file")
-  <addon id>/<addon id>-<version>.zip       the built add-on zips
+  addons.xml, .md5                 index for Kodi 22 (Piers); the name installed repositories already read
+  addons-omega.xml, .md5           index for Kodi 21 (Omega)
+  releases/<Kodi>-<platform>/      one add-on zip and its icon per Kodi version and platform
+  repository.coax/, repo.zip       the repository add-on ("Install from zip file")
 
-Everything is served from the repository root on GitHub:
-https://raw.githubusercontent.com/keithah/coax-pvr/main/
+Each index lists pvr.coax once per platform, with a <path> to that platform's zip.
+Everything is served from the repository root on GitHub.
 
 Usage:
-  python3 scripts/package-repository.py [ADDON_ZIP ...]
+  gh run download <Build run id> --dir artifacts
+  python3 scripts/package-repository.py artifacts
 
-With no ADDON_ZIP, every zip under build/build/zips/*/*.zip is used (the
-output of `make package-addons` in the Kodi cmake/addons build). The zips
-produced by that build are named pvr.coax+<platform>/pvr.coax-<version>.zip
-
-The repository add-on zip is written deterministically (fixed order,
-timestamps and mode 0644), so the same inputs give byte-identical zips.
+The zips are written deterministically (fixed order, timestamps and mode 0644).
 """
 
 from __future__ import annotations
@@ -35,7 +28,14 @@ from pathlib import Path
 
 REPOSITORY_ID = "repository.coax"
 REPOSITORY_NAME = "Coax Add-ons"
-REPOSITORY_VERSION = "0.1.1"
+REPOSITORY_VERSION = "0.1.2"
+# Kodi version -> index file. Its xbmc.addon version picks the <dir>: 22's prereleases report 21.90 and up.
+INDEXES = {"Piers": "addons.xml", "Omega": "addons-omega.xml"}
+KODI_VERSIONS = {"Piers": ("21.90.0", "22.89.999"), "Omega": ("21.0.0", "21.89.999")}
+PLATFORMS = (
+    "linux-x86_64", "linux-aarch64", "osx-arm64", "osx-x86_64",
+    "windows-x86_64", "android-aarch64", "android-armv7",
+)
 REPOSITORY_PROVIDER = "keithah"
 RAW_REPOSITORY_BASE_URL = "https://raw.githubusercontent.com/keithah/coax-pvr/main"
 GITHUB_REPOSITORY_URL = "https://github.com/keithah/coax-pvr"
@@ -50,9 +50,15 @@ class PackagingError(Exception):
 
 
 def render_repository_addon_xml() -> str:
-    info_url = f"{RAW_REPOSITORY_BASE_URL}/addons.xml"
-    checksum_url = f"{RAW_REPOSITORY_BASE_URL}/addons.xml.md5"
-    data_url = f"{RAW_REPOSITORY_BASE_URL}/"
+    dirs = "\n".join(
+        f"""    <dir minversion="{low}" maxversion="{high}">
+      <info compressed="false">{RAW_REPOSITORY_BASE_URL}/{INDEXES[kodi]}</info>
+      <checksum>{RAW_REPOSITORY_BASE_URL}/{INDEXES[kodi]}.md5</checksum>
+      <datadir zip="true">{RAW_REPOSITORY_BASE_URL}/</datadir>
+      <hashes>false</hashes>
+    </dir>"""
+        for kodi, (low, high) in KODI_VERSIONS.items()
+    )
 
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <addon id="{REPOSITORY_ID}" name="{REPOSITORY_NAME}" version="{REPOSITORY_VERSION}" provider-name="{REPOSITORY_PROVIDER}">
@@ -60,12 +66,7 @@ def render_repository_addon_xml() -> str:
     <import addon="xbmc.addon" version="12.0.0" />
   </requires>
   <extension point="xbmc.addon.repository" name="{REPOSITORY_NAME}">
-    <dir>
-      <info compressed="false">{info_url}</info>
-      <checksum>{checksum_url}</checksum>
-      <datadir zip="true">{data_url}</datadir>
-      <hashes>false</hashes>
-    </dir>
+{dirs}
   </extension>
   <extension point="xbmc.addon.metadata">
     <summary lang="en_GB">Coax Kodi add-on repository.</summary>
@@ -78,7 +79,7 @@ def render_repository_addon_xml() -> str:
 
 
 def render_repository_changelog() -> str:
-    return f"{REPOSITORY_VERSION}\n- Provider name.\n\n0.1.0\n- Initial Coax Kodi add-on repository with Coax PVR.\n"
+    return f"{REPOSITORY_VERSION}\n- Every platform, and Kodi 21.\n\n0.1.1\n- Provider name.\n\n0.1.0\n- Initial Coax Kodi add-on repository with Coax PVR.\n"
 
 
 def render_addons_xml(addon_xmls: list[str]) -> str:
@@ -153,43 +154,65 @@ def write_zip(zip_path: Path, entries: list[tuple[str, bytes | Path]]) -> None:
             archive.writestr(info, data)
 
 
-def default_addon_zips(root: Path) -> list[Path]:
-    return sorted((root / "build" / "build" / "zips").glob("*/*.zip"))
+def find_addon_zips(artifacts: Path) -> dict[tuple[str, str], Path]:
+    """The one zip of each pvr.coax-<Kodi>-<platform> artifact folder. All of them, or nothing is published."""
+    found: dict[tuple[str, str], Path] = {}
+    missing: list[str] = []
+
+    for kodi in INDEXES:
+        for platform in PLATFORMS:
+            name = f"pvr.coax-{kodi}-{platform}"
+            zips = sorted((artifacts / name).rglob("*.zip"))
+            if len(zips) == 1:
+                found[(kodi, platform)] = zips[0]
+            else:
+                missing.append(f"{name} ({len(zips)} zips)")
+
+    if missing:
+        raise PackagingError(f"{artifacts} needs one zip per Kodi version and platform: {', '.join(missing)}")
+
+    return found
 
 
-def package_repository(root: Path, addon_zip_paths: list[Path]) -> list[str]:
+def index_entry(addon_xml: str, platform: str, path: str) -> str:
+    """addon.xml as the index lists it: where this platform's zip is, and for Linux which CPU."""
+    entry, count = re.subn(r"<platform>(.*?)</platform>", lambda m: (
+        f"<platform>{platform if m[1] == 'linux' else m[1]}</platform>\n      <path>{path}</path>"
+    ), addon_xml)
+
+    if count != 1:
+        raise PackagingError(f"{path}: addon.xml needs exactly one <platform>")
+
+    return entry
+
+
+def package_repository(root: Path, artifacts: Path) -> list[str]:
     lines: list[str] = []
+    entries: dict[str, list[str]] = {kodi: [] for kodi in INDEXES}
+    releases: list[tuple[Path, Path]] = []
+    versions: set[str] = set()
 
-    if not addon_zip_paths:
-        addon_zip_paths = default_addon_zips(root)
-
-    if not addon_zip_paths:
-        raise PackagingError("no add-on zips given and none under build/build/zips/*/*.zip")
-
-    addon_xmls: list[str] = []
-    seen: dict[str, str] = {}
-
-    for zip_path in addon_zip_paths:
+    for (kodi, platform), zip_path in find_addon_zips(artifacts).items():
         addon_id, version, addon_xml = read_addon_zip(zip_path)
-        key = f"{addon_id}-{version}"
-
-        if addon_id in seen:
-            raise PackagingError(
-                f"{zip_path} and {seen[addon_id]} are both {addon_id}; "
-                "Kodi's repository holds one zip per add-on version"
-            )
-
-        seen[addon_id] = str(zip_path)
-        target = root / addon_id / f"{key}.zip"
-        target.parent.mkdir(parents=True, exist_ok=True)
+        versions.add(f"{addon_id} {version}")
+        path = f"releases/{kodi}-{platform}/{addon_id}-{version}.zip"
+        target = root / path
         # Kodi updates an add-on only when its version goes up: a changed zip under an old version reaches nobody.
         if target.is_file() and target.read_bytes() != zip_path.read_bytes():
             raise PackagingError(
-                f"{target.relative_to(root).as_posix()} is already published and {zip_path} differs from it; "
+                f"{path} is already published and {zip_path} differs from it; "
                 f"bump the version in {addon_id}/addon.xml.in and build again"
             )
+        releases.append((zip_path, target))
+        entries[kodi].append(index_entry(addon_xml, platform, path))
+
+    if len(versions) != 1:
+        raise PackagingError(f"the zips are not all one add-on version: {', '.join(sorted(versions))}")
+
+    for zip_path, target in releases:
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(zip_path.read_bytes())
-        addon_xmls.append(addon_xml)
+        (target.parent / "icon.png").write_bytes((root / REPOSITORY_ICON).read_bytes())
         lines.append(f"[repository] copied {target.relative_to(root).as_posix()}")
 
     repository_addon_xml = render_repository_addon_xml()
@@ -204,28 +227,26 @@ def package_repository(root: Path, addon_zip_paths: list[Path]) -> list[str]:
     )
     lines.append(f"[repository] created {repository_zip_path.relative_to(root).as_posix()}")
 
-    repo_zip_path = root / "repo.zip"
-    repo_zip_path.write_bytes(repository_zip_path.read_bytes())
-    lines.append(f"[repository] created {repo_zip_path.relative_to(root).as_posix()}")
+    (root / "repo.zip").write_bytes(repository_zip_path.read_bytes())
+    lines.append("[repository] created repo.zip")
 
-    addons_xml = render_addons_xml([repository_addon_xml, *addon_xmls])
-    addons_xml_path = root / "addons.xml"
-    addons_xml_path.write_text(addons_xml, encoding="utf-8")
-    lines.append(f"[repository] wrote {addons_xml_path.relative_to(root).as_posix()}")
-
-    addons_xml_md5 = hashlib.md5(addons_xml.encode("utf-8")).hexdigest()
-    (root / "addons.xml.md5").write_text(f"{addons_xml_md5}\n", encoding="utf-8")
-    lines.append(f"[repository] wrote addons.xml.md5 ({addons_xml_md5})")
+    for kodi, name in INDEXES.items():
+        xml = render_addons_xml([repository_addon_xml, *entries[kodi]])
+        (root / name).write_text(xml, encoding="utf-8")
+        md5 = hashlib.md5(xml.encode("utf-8")).hexdigest()
+        (root / f"{name}.md5").write_text(f"{md5}\n", encoding="utf-8")
+        lines.append(f"[repository] wrote {name} ({md5})")
 
     return lines
 
 
 def main(argv: list[str]) -> int:
-    root = Path(__file__).resolve().parent.parent
-    addon_zip_paths = [Path(arg).resolve() for arg in argv[1:]]
+    if len(argv) != 2:
+        print("usage: package-repository.py ARTIFACTS_DIR", file=sys.stderr)
+        return 2
 
     try:
-        lines = package_repository(root, addon_zip_paths)
+        lines = package_repository(Path(__file__).resolve().parent.parent, Path(argv[1]).resolve())
     except PackagingError as error:
         print(f"[repository] {error}", file=sys.stderr)
         return 1
