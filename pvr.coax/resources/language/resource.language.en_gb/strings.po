@@ -1,5 +1,5 @@
 # Kodi PVR addon strings for pvr.coax (scaffold — en_GB only).
-# Msgids 30010-30015 / 30600-30605 match resources/instance-settings.xml (30013, 30603: not used).
+# Msgids 30010-30016 / 30600-30606 match resources/instance-settings.xml (30013, 30603: not used).
 # Other languages slot in via Weblate/the Kodi translation sync later;
 # do not hand-add locales here.
 #
@@ -49,3 +49,11 @@ msgstr "Name of a coax account. Needed away from home, and at home when coax req
 msgctxt "#30605"
 msgid "Password of that account. It is sent only to the server URL above."
 msgstr "Password of that account. It is sent only to the server URL above."
+
+msgctxt "#30016"
+msgid "My InputStream Adaptive follows changing keys"
+msgstr "My InputStream Adaptive follows changing keys"
+
+msgctxt "#30606"
+msgid "Leave off unless you installed a build of InputStream Adaptive that follows keys changing inside a stream. With the standard one, Kodi crashes on those channels."
+msgstr "Leave off unless you installed a build of InputStream Adaptive that follows keys changing inside a stream. With the standard one, Kodi crashes on those channels."

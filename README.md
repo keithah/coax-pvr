@@ -119,7 +119,10 @@ keep coax's order among themselves. It plays the clear stream instead:
 - **At once**, when a DASH source changes keys inside the stream (its manifest says it is protected and names no
   key). inputstream.adaptive cannot follow such keys: it plays noise and Kodi crashes. An HLS clear stream then
   goes to Kodi's own player, because it stalls in inputstream.adaptive. With no clear stream the channel does not
-  play.
+  play. If you installed a build of inputstream.adaptive that does follow such keys (none is released yet, see
+  [xbmc/inputstream.adaptive#2146](https://github.com/xbmc/inputstream.adaptive/pull/2146)), turn on **My
+  InputStream Adaptive follows changing keys** in the add-on's settings, shown at the *Advanced* level. The
+  protected stream then plays. With the standard inputstream.adaptive, leave it off: Kodi crashes.
 - **After a failed start**, when Kodi gets the stream and it does not play, a refused license for example. The add-on
   opens the channel again, and uses the clear stream for that channel until Kodi restarts.
 - **After a crash**, when Kodi stopped while playing a protected stream (this includes a forced quit or a power cut).

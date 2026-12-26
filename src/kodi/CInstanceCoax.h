@@ -146,6 +146,7 @@ private:
   std::string m_username;       // coax account, needed when coax asks for a sign-in
   std::string m_password;
   std::map<std::string, std::string> m_typed; // the settings as Kodi sends them, in use once the last one is here
+  bool m_keyRotation = false;   // the key_rotation setting
   std::string m_discoveredUrl;
   std::string m_autoLineup;
   std::string m_autoLineupBase;

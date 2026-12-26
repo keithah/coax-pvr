@@ -56,9 +56,9 @@ std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& s
 
   // inputstream.adaptive does not follow keys that change inside a stream: it decrypts with the first
   // one, and the noise crashes Kodi. Such a DASH manifest says it is protected and names no key.
-  // shortcut: judged from the manifest, not the segments; drop it when inputstream.adaptive can
-  // rotate keys (xbmc/inputstream.adaptive#2146).
-  if (!fairplay && s.kind == StreamKind::Dash)
+  // shortcut: judged from the manifest, not the segments; drop it, and the setting, when a released
+  // inputstream.adaptive rotates keys (xbmc/inputstream.adaptive#2146).
+  if (!player.keyRotation && !fairplay && s.kind == StreamKind::Dash)
   {
     const HttpResponse mpd = session.get_source(s.url);
     if (mpd.status == 200 && mpd.body.find("ContentProtection") != std::string::npos &&
@@ -136,9 +136,13 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       {
         // Clear came first (it failed before, or no Widevine library): ask the protected one why it would be skipped.
         if (!tried)
+        {
+          Player stock = player; // whatever the setting says, the question is whether the keys change
+          stock.keyRotation = false;
           for (StreamDesc other : streams) // a copy: preparing changes it
             if (!rotating && other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
-              rotating = prepare_encrypted(other, base, session, player) == "rotating_keys_unsupported";
+              rotating = prepare_encrypted(other, base, session, stock) == "rotating_keys_unsupported";
+        }
         if (rotating)
         {
           out.properties.erase("inputstream");
@@ -154,7 +158,8 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       }
       why = out.diagnostics.front();
     }
-    tried = tried || (s.encrypted && s.drm.type == "widevine" && s.kind == StreamKind::Dash);
+    // With keyRotation on, preparing it did not look at the keys.
+    tried = tried || (!player.keyRotation && s.encrypted && s.drm.type == "widevine" && s.kind == StreamKind::Dash);
     rotating = rotating || why == "rotating_keys_unsupported";
     passed.push_back(why);
   }

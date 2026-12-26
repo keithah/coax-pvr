@@ -23,6 +23,7 @@ struct Player
   bool fairplay = false; // AVPlayer: Piers on an Apple device
   bool widevine = true;  // false: none was found, so Widevine is tried last, else before clear streams
   const std::set<std::uint32_t>* drmFailed = nullptr; // channels whose protected stream did not play
+  bool keyRotation = false; // inputstream.adaptive follows keys that change inside a stream (the user says so)
 };
 
 std::string base64_encode(const std::string& bytes);
