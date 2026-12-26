@@ -8,7 +8,7 @@ One add-on instance connects to one coax lineup. You can run one instance, or on
 
 ## Requirements
 
-- Kodi 21 Omega (PVR API 8.x) or Kodi 22 Piers (PVR API 9.x). Use the zip built for your Kodi version.
+- Kodi 21 Omega (PVR API 8.x) or Kodi 22 Piers (PVR API 9.x). The add-on repository picks the build for your Kodi version and device.
 - A coax server with the client API (`/client/v1`) that you can reach from the Kodi device:
   - on the same local network, usually with nothing to configure, or
   - from outside your network through a Cloudflare Tunnel set up in coax.

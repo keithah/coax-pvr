@@ -87,7 +87,7 @@ jobs:
         if: matrix.platform.triplet
         run: |
           [ -n "${VCPKG_INSTALLATION_ROOT:-}" ] && exit 0
-          git clone -q https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          git clone -q --depth 1 --branch 2026.10.16 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           echo "VCPKG_INSTALLATION_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
       - name: Install the Android NDK
