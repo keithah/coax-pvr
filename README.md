@@ -19,8 +19,8 @@ One add-on instance connects to one coax lineup. You can run one instance, or on
 Coax PVR installs from the Coax add-on repository, served from this repo:
 
 - Repository zip (download this one): https://raw.githubusercontent.com/keithah/coax-pvr/main/repo.zip
-- Repository index: https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml
-  (checksum: https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml.md5)
+- Repository index: https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml for Kodi 22,
+  https://raw.githubusercontent.com/keithah/coax-pvr/main/addons-omega.xml for Kodi 21 (checksums: add `.md5`)
 
 1. Download `repo.zip` on the Kodi device.
 2. In Kodi, open **Settings > Add-ons > Install from zip file** and pick `repo.zip`.
@@ -175,11 +175,12 @@ The repository payload (`addons.xml` for Piers, `addons-omega.xml` for Omega, th
 `repository.coax/` and `releases/`) is written by `scripts/package-repository.py` from the 14 zips of one *Build* run:
 
 ```sh
-gh run download <run id> --dir artifacts
-python3 scripts/package-repository.py artifacts
+gh run download <run id> --dir artifacts/<run id>
+python3 scripts/package-repository.py artifacts/<run id>
 ```
 
 It publishes nothing unless all 14 are there, and refuses to change a published zip without a version bump.
+It does not stop you publishing an older run over a newer one.
 `python3 tests/test_repository.py` checks the index.
 
 Licensed GPL-2.0-or-later (see `LICENSE`).

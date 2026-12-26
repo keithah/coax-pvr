@@ -70,7 +70,11 @@ with tempfile.TemporaryDirectory() as folder:
 
     refused(lambda z: z[0].unlink(), "needs one zip per")
     refused(lambda z: rewrite(z[0], b'library_x="lib"', b'library_x="lib" '), "already published")
-    refused(lambda z: z[0].write_bytes(z[-1].read_bytes()), "is not a")
+    package.package_repository(root, artifacts)  # the same zips again are fine
+    name = "pvr.coax/pvr.coax-0.0.2.zip"
+    piers, omega = (artifacts / f"pvr.coax-{k}-osx-arm64" / name for k in ("Piers", "Omega"))
+    refused(lambda z: omega.write_bytes(piers.read_bytes()), "is not a Omega build")
+    refused(lambda z: rewrite(omega, b"<platform>osx-arm64", b"<platform>osx-x86_64"), "is not a osx-arm64 build")
     first = sorted(artifacts.rglob("*.zip"))[0]
     rewrite(first, b'version="0.0.2"', b'version="0.0.3"')
     first.rename(first.with_name("pvr.coax-0.0.3.zip"))

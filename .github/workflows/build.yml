@@ -52,6 +52,11 @@ jobs:
           $sudo apt-get update -q
           $sudo apt-get install -qy --no-install-recommends ca-certificates git cmake g++ make python3 pkg-config \
             curl zip unzip tar libcurl4-openssl-dev
+          # Ubuntu 22.04's CMake (3.22) is too old for Kodi's build.
+          [ -z "${{ matrix.platform.container }}" ] || {
+            $sudo apt-get install -qy --no-install-recommends python3-pip
+            pip install -q cmake==3.31.6
+          }
           [ -z "${{ matrix.platform.abi }}" ] || {
             $sudo apt-get install -qy --no-install-recommends openjdk-21-jdk-headless
             echo "JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64" >> "$GITHUB_ENV"
@@ -77,23 +82,30 @@ jobs:
       - name: Core unit tests
         run: |
           case "$RUNNER_OS" in Linux) cxx=g++ ;; *) cxx=clang++ ;; esac
+          # Avrea's Visual Studio is newer than its clang, which the library headers refuse without this.
+          [ "$RUNNER_OS" != Windows ] || cxx="$cxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
           $cxx -std=c++17 -Ipvr.coax/src/core -Ipvr.coax/third_party \
             pvr.coax/tests/test_core.cpp pvr.coax/src/core/*.cpp -o test_core.exe
           ./test_core.exe
 
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         if: matrix.platform.abi
+        with:
+          packages: ndk;${{ env.NDK_VERSION }}
       - name: vcpkg, where the runner has none
         if: matrix.platform.triplet
         run: |
           [ -n "${VCPKG_INSTALLATION_ROOT:-}" ] && exit 0
           git clone -q --depth 1 --branch 2026.10.16 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
-          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          if [ "$RUNNER_OS" = Windows ]; then
+            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          else
+            "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          fi
           echo "VCPKG_INSTALLATION_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
       - name: Install the Android NDK
         if: matrix.platform.abi
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null <<< y
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       # Windows and Android have no libcurl to link to, so it goes into the add-on.
@@ -133,7 +145,7 @@ jobs:
           forward=$(IFS=';'; echo "${args[*]}")
           [ -z "$forward" ] || args+=("-DBUILD_ARGS_ext=$forward" "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake")
           [ -z "${{ matrix.platform.abi }}" ] || args+=("-DCPU=${{ matrix.platform.abi }}")
-          [ "$RUNNER_OS" != Windows ] || args+=(-G "Visual Studio 17 2022" -A x64)
+          [ "$RUNNER_OS" != Windows ] || args+=(-A x64)
           cmake -S xbmc/cmake/addons -B build "${args[@]}" \
             -DADDONS_TO_BUILD=pvr.coax \
             "-DADDON_SRC_PREFIX=$root" \
