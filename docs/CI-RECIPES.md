@@ -5,14 +5,11 @@ Piers, and uploads one zip per combination (`pvr.coax-<Kodi>-<platform>`, on the
 
 | Platform | Runner | libcurl | Oldest system |
 | --- | --- | --- | --- |
-| linux-x86_64 | Lizard, in an Ubuntu 22.04 container | the system's | glibc 2.35 |
-| linux-aarch64 | GitHub's Ubuntu 22.04 ARM64 | the system's | glibc 2.35 |
-| osx-arm64 | GitHub's macOS 15 | the system's | macOS 11.0 |
-| osx-x86_64 | GitHub's macOS 15 (Intel) | the system's | macOS 10.15 |
-| windows-x86_64 | Avrea Windows Server 2025, its newest Visual Studio | static, Windows' own TLS | |
-| android-aarch64, android-armv7 | Lizard Ubuntu 24.04, NDK r28c | static, OpenSSL | API 21 (Omega), 24 (Piers) |
-
-The Lizard and Avrea runners are the ones coax clients uses.
+| linux-x86_64, linux-aarch64 | Ubuntu 22.04 | the system's | glibc 2.35 |
+| osx-arm64 | macOS 15 | the system's | macOS 11.0 |
+| osx-x86_64 | macOS 15 (Intel) | the system's | macOS 10.15 |
+| windows-x86_64 | Windows Server 2022, Visual Studio 2022 | static, Windows' own TLS | |
+| android-aarch64, android-armv7 | Ubuntu 24.04, NDK r28c | static, OpenSSL | API 21 (Omega), 24 (Piers) |
 
 Not built: 32-bit Windows, 32-bit ARM Linux, iOS and tvOS.
 
@@ -29,8 +26,6 @@ Not built: 32-bit Windows, 32-bit ARM Linux, iOS and tvOS.
 - **Why not Kodi's HTTP client** (`kodi::vfs::CFile`), which would need no libcurl: it repeats a failed request, the
   sign-in included, and gives up after 20 s of silence, which is as long as coax may take for a DRM manifest.
 - The core tests run on every runner first; `tests/test_repository.py` once, on Piers linux-x86_64.
-- The Linux container and the Lizard runners start bare: apt installs the tools, `setup-android` the SDK, and vcpkg is
-  cloned at a fixed tag where the runner has none.
 
 ## The zip check
 
