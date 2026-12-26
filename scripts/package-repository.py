@@ -12,8 +12,8 @@ Each index lists pvr.coax once per platform, with a <path> to that platform's zi
 Everything is served from the repository root on GitHub.
 
 Usage:
-  gh run download <Build run id> --dir artifacts
-  python3 scripts/package-repository.py artifacts
+  gh run download <Build run id> --dir artifacts/<run id>
+  python3 scripts/package-repository.py artifacts/<run id>
 
 The zips are written deterministically (fixed order, timestamps and mode 0644).
 """
@@ -32,6 +32,7 @@ REPOSITORY_VERSION = "0.1.2"
 # Kodi version -> index file. Its xbmc.addon version picks the <dir>: 22's prereleases report 21.90 and up.
 INDEXES = {"Piers": "addons.xml", "Omega": "addons-omega.xml"}
 KODI_VERSIONS = {"Piers": ("21.90.0", "22.89.999"), "Omega": ("21.0.0", "21.89.999")}
+ELF_MACHINES = {"linux-x86_64": 62, "linux-aarch64": 183}
 PVR_API = {"Piers": 9, "Omega": 8}
 PLATFORMS = (
     "linux-x86_64", "linux-aarch64", "osx-arm64", "osx-x86_64",
@@ -184,6 +185,17 @@ def check_target(zip_path: Path, addon_xml: str, kodi: str, platform: str) -> No
         raise PackagingError(f"{zip_path} is not a {kodi} build")
 
 
+def check_cpu(zip_path: Path, addon_xml: str, platform: str) -> None:
+    """Both Linux builds say "linux": only the library's ELF header tells the CPU."""
+    if platform not in ELF_MACHINES:
+        return
+    library = re.search(r'library_\w+="([^"]+)"', addon_xml).group(1)
+    with zipfile.ZipFile(zip_path) as archive:
+        machine = int.from_bytes(archive.read(f"pvr.coax/{library}")[18:20], "little")
+    if machine != ELF_MACHINES[platform]:
+        raise PackagingError(f"{zip_path} is not a {platform} build")
+
+
 def index_entry(addon_xml: str, platform: str, path: str) -> str:
     """addon.xml as the index lists it: where this platform's zip is, and for Linux which CPU."""
     entry, count = re.subn(r"<platform>(.*?)</platform>", lambda m: (
@@ -206,6 +218,7 @@ def package_repository(root: Path, artifacts: Path) -> list[str]:
         addon_id, version, addon_xml = read_addon_zip(zip_path)
         versions.add(f"{addon_id} {version}")
         check_target(zip_path, addon_xml, kodi, platform)
+        check_cpu(zip_path, addon_xml, platform)
         # Kodi caches downloads by file name alone, so every build needs its own.
         path = f"releases/{kodi}-{platform}/{addon_id}+{kodi}-{platform}-{version}.zip"
         target = root / path

@@ -9,7 +9,7 @@ Piers, and uploads one zip per combination (`pvr.coax-<Kodi>-<platform>`, on the
 | linux-aarch64 | GitHub's Ubuntu 22.04 ARM64 | the system's | glibc 2.35 |
 | osx-arm64 | GitHub's macOS 15 | the system's | macOS 11.0 |
 | osx-x86_64 | GitHub's macOS 15 (Intel) | the system's | macOS 10.15 |
-| windows-x86_64 | Avrea Windows Server 2025, Visual Studio 2022 | static, Windows' own TLS | |
+| windows-x86_64 | Avrea Windows Server 2025, its newest Visual Studio | static, Windows' own TLS | |
 | android-aarch64, android-armv7 | Lizard Ubuntu 24.04, NDK r28c | static, OpenSSL | API 21 (Omega), 24 (Piers) |
 
 The Lizard and Avrea runners are the ones coax clients uses.

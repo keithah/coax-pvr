@@ -23,7 +23,8 @@ with tempfile.TemporaryDirectory() as folder:
             target = artifacts / f"pvr.coax-{kodi}-{platform}" / "pvr.coax" / "pvr.coax-0.0.2.zip"
             target.parent.mkdir(parents=True)
             with zipfile.ZipFile(target, "w") as archive:
-                archive.writestr("pvr.coax/lib", f"{kodi}-{platform}")
+                machine = package.ELF_MACHINES.get(platform, 0)
+                archive.writestr("pvr.coax/lib", bytes(18) + bytes([machine, 0]) + f"{kodi}-{platform}".encode())
                 archive.writestr("pvr.coax/addon.xml", f'''<?xml version="1.0"?>
 <addon id="pvr.coax" version="0.0.2"><extension point="kodi.pvrclient" library_x="lib"/>
 <requires><import addon="kodi.binary.instance.pvr" version="{package.PVR_API[kodi]}.0.0"/></requires>
@@ -40,7 +41,7 @@ with tempfile.TemporaryDirectory() as folder:
         for platform in package.PLATFORMS:
             (entry,) = [a for a in addons if a.findtext(".//platform") == platform]
             path = entry.findtext(".//path")
-            assert zipfile.ZipFile(root / path).read("pvr.coax/lib").decode() == f"{kodi}-{platform}"
+            assert zipfile.ZipFile(root / path).read("pvr.coax/lib")[20:].decode() == f"{kodi}-{platform}"
             assert (root / path).with_name("icon.png").is_file()
 
     with zipfile.ZipFile(root / "repo.zip") as archive:
@@ -72,6 +73,8 @@ with tempfile.TemporaryDirectory() as folder:
     refused(lambda z: rewrite(z[0], b'library_x="lib"', b'library_x="lib" '), "already published")
     package.package_repository(root, artifacts)  # the same zips again are fine
     name = "pvr.coax/pvr.coax-0.0.2.zip"
+    arm, intel = (artifacts / f"pvr.coax-Piers-linux-{c}" / name for c in ("aarch64", "x86_64"))
+    refused(lambda z: arm.write_bytes(intel.read_bytes()), "is not a linux-aarch64 build")
     piers, omega = (artifacts / f"pvr.coax-{k}-osx-arm64" / name for k in ("Piers", "Omega"))
     refused(lambda z: omega.write_bytes(piers.read_bytes()), "is not a Omega build")
     refused(lambda z: rewrite(omega, b"<platform>osx-arm64", b"<platform>osx-x86_64"), "is not a osx-arm64 build")
