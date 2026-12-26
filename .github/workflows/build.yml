@@ -52,11 +52,6 @@ jobs:
           $sudo apt-get update -q
           $sudo apt-get install -qy --no-install-recommends ca-certificates git cmake g++ make python3 pkg-config \
             curl zip unzip tar libcurl4-openssl-dev
-          # Ubuntu 22.04's CMake (3.22) is too old for Kodi's build.
-          [ -z "${{ matrix.platform.container }}" ] || {
-            $sudo apt-get install -qy --no-install-recommends python3-pip
-            pip install -q cmake==3.31.6
-          }
           [ -z "${{ matrix.platform.abi }}" ] || {
             $sudo apt-get install -qy --no-install-recommends openjdk-21-jdk-headless
             echo "JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64" >> "$GITHUB_ENV"
@@ -67,10 +62,13 @@ jobs:
           repository: xbmc/xbmc
           ref: ${{ matrix.kodi }}
           path: xbmc
+          # Not cone mode: the Git of Ubuntu 22.04 then leaves out version.txt, which Kodi's build reads.
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            cmake
-            xbmc/addons
-            xbmc/interfaces/json-rpc/schema
+            /version.txt
+            /cmake/
+            /xbmc/addons/
+            /xbmc/interfaces/json-rpc/schema/
       - name: Checkout add-on
         uses: actions/checkout@v5
         with:
