@@ -25,7 +25,7 @@ Not built: 32-bit Windows, 32-bit ARM Linux, iOS and tvOS.
   (`special://xbmc/system/certs/cacert.pem`), and hides the static libraries' symbols from Kodi's own copies.
 - **Why not Kodi's HTTP client** (`kodi::vfs::CFile`), which would need no libcurl: it repeats a failed request, the
   sign-in included, and gives up after 20 s of silence, which is as long as coax may take for a DRM manifest.
-- The core tests run on every runner first.
+- The core tests run on every runner first; `tests/test_repository.py` once, on Piers linux-x86_64.
 
 ## The zip check
 

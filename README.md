@@ -8,7 +8,7 @@ One add-on instance connects to one coax lineup. You can run one instance, or on
 
 ## Requirements
 
-- Kodi 21 Omega (PVR API 8.x) or Kodi 22 Piers (PVR API 9.x). Use the zip built for your Kodi version.
+- Kodi 21 Omega (PVR API 8.x) or Kodi 22 Piers (PVR API 9.x). The add-on repository picks the build for your Kodi version and device.
 - A coax server with the client API (`/client/v1`) that you can reach from the Kodi device:
   - on the same local network, usually with nothing to configure, or
   - from outside your network through a Cloudflare Tunnel set up in coax.
@@ -19,8 +19,8 @@ One add-on instance connects to one coax lineup. You can run one instance, or on
 Coax PVR installs from the Coax add-on repository, served from this repo:
 
 - Repository zip (download this one): https://raw.githubusercontent.com/keithah/coax-pvr/main/repo.zip
-- Repository index: https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml
-  (checksum: https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml.md5)
+- Repository index: https://raw.githubusercontent.com/keithah/coax-pvr/main/addons.xml for Kodi 22,
+  https://raw.githubusercontent.com/keithah/coax-pvr/main/addons-omega.xml for Kodi 21 (checksums: add `.md5`)
 
 1. Download `repo.zip` on the Kodi device.
 2. In Kodi, open **Settings > Add-ons > Install from zip file** and pick `repo.zip`.
@@ -31,13 +31,13 @@ Coax PVR installs from the Coax add-on repository, served from this repo:
    If Kodi asks to enable the PVR client or restart, say yes.
 5. Open **Configure** on Coax PVR and fill in the settings below.
 
-The current version is 0.0.1. If you installed the earlier 21.0.0, uninstall it first: Kodi never updates to a lower
-number by itself, and 21.0.0 does not work with a current coax. The repository is meant for the macOS Apple silicon (arm64) build for Kodi Piers
-(PVR API 9.x), `pvr.coax/pvr.coax-0.0.1.zip`. For Kodi Omega (PVR API 8.x) and the other platforms (Linux, Windows,
-Android, Intel Macs), install the zip from a CI build by hand: open the newest *Build* run under this repo's
-**Actions** tab, download the artifact named after your Kodi version and platform (a GitHub sign-in is needed), unpack
-it once, and use **Install from zip file** on the `pvr.coax-<version>.zip` inside. Most Android TV boxes and sticks
-need `android-armv7` or `android-aarch64`, whichever matches the Kodi you installed.
+The current version is 0.0.2. If you installed the earlier 21.0.0, uninstall it first: Kodi never updates to a lower
+number by itself, and 21.0.0 does not work with a current coax. The repository has Kodi Omega (21) and Piers (22)
+builds for Linux (x86_64 and ARM64), Windows (x86_64), macOS (Apple silicon and Intel) and Android (ARM64 and 32-bit
+ARM), and Kodi picks the one for your device. There are none for iOS, tvOS, 32-bit Windows or 32-bit ARM Linux.
+
+On Kodi 21, a repository installed from an older `repo.zip` shows no build until it has updated itself to 0.1.2; or
+install the current `repo.zip` over it.
 
 The add-on is a PVR client, so after it starts Kodi shows its channels in **TV > Channels** and its guide in
 **TV > Guide**.
@@ -171,14 +171,16 @@ The add-on has a Kodi-independent core (`src/core/`) with unit tests, and a thin
 `.github/workflows/build.yml` runs the core tests and builds a zip for Linux, macOS, Windows and Android, for both
 Kodi versions. `docs/CI-RECIPES.md` explains it, and the manual test checklist is in `docs/integration-checklist.md`.
 
-The repository payload (`addons.xml`, `addons.xml.md5`, `repo.zip`, `repository.coax/` and the
-`<addon id>/` zip) is rebuilt by `scripts/package-repository.py` from the zips `make package-addons`
-writes under `build/build/zips/*/*.zip`:
+The repository payload (`addons.xml` for Piers, `addons-omega.xml` for Omega, their `.md5` files, `repo.zip`,
+`repository.coax/` and `releases/`) is written by `scripts/package-repository.py` from the 14 zips of one *Build* run:
 
 ```sh
-python3 scripts/package-repository.py
+gh run download <run id> --dir artifacts/<run id>
+python3 scripts/package-repository.py artifacts/<run id>
 ```
 
-Pass the zip path to a different build with `python3 scripts/package-repository.py <zip>`.
+It publishes nothing unless all 14 are there, and refuses to change a published zip without a version bump.
+It does not stop you publishing an older run over a newer one.
+`python3 tests/test_repository.py` checks the index.
 
 Licensed GPL-2.0-or-later (see `LICENSE`).
