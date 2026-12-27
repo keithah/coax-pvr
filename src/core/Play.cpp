@@ -57,7 +57,7 @@ std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& s
   // inputstream.adaptive does not follow keys that change inside a stream: it decrypts with the first
   // one, and the noise crashes Kodi. Such a DASH manifest says it is protected and names no key.
   // shortcut: judged from the manifest, not the segments; drop it, and the setting, when a released
-  // inputstream.adaptive rotates keys (xbmc/inputstream.adaptive#2146).
+  // inputstream.adaptive rotates keys (xbmc/inputstream.adaptive#2170).
   if (!player.keyRotation && !fairplay && s.kind == StreamKind::Dash)
   {
     const HttpResponse mpd = session.get_source(s.url);
