@@ -15,3 +15,4 @@ build/
 /test_core
 
 .DS_Store
+artifacts/
