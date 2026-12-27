@@ -13,6 +13,7 @@ joined with `&`, sorted by name.
 | `hls` | `streamurl`, `mimetype=application/x-mpegURL`, `inputstream=inputstream.adaptive`, `isrealtimestream=true`; never `manifest_type`, never a header property | same |
 | `ts` or `hls` with an account | the same, `streamurl` ending in `?t=<media token>`; `TOKEN` in no property | same |
 | Widevine `dash` whose source manifest is protected and names no key (keys change inside the stream) | skipped, `rotating_keys_unsupported` | skipped, `rotating_keys_unsupported` |
+| the same `dash` with the setting *follows changing keys* on | as any Widevine `dash`; if clear is used after all, as the next row | same |
 | the clear `hls` stream after that skip | as `hls` but without `inputstream` or `isrealtimestream` (Kodi's own player) | same |
 | Widevine, `hls` or `dash` | as `hls` (`application/dash+xml` for DASH), `streamurl` the source's manifest, `inputstream.adaptive.license_type=com.widevine.alpha`, `inputstream.adaptive.license_key=<license_url>\|Authorization=Bearer%20TOKEN&Content-Type=application%2Foctet-stream\|R{SSM}\|R` | as Omega, but one `inputstream.adaptive.drm` JSON with `server_url` and `req_headers` |
 | FairPlay, `hls` | skipped: `fairplay_unsupported` | on Apple devices: `streamurl`, `mimetype`, `isrealtimestream` and one `avplayer.drm` JSON (`server_url`, `server_certificate`, `req_headers`, `content_id`); elsewhere skipped |

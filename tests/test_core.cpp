@@ -732,6 +732,29 @@ void test_play_widevine()
   apple2.streams.insert(apple2.streams.begin(), fixture_channel("channel-fairplay.json").streams.at(0));
   CHECK(play(apple2, kBase, d.session, bare).properties.count("inputstream") == 0);
   CHECK(play(apple2, kBase, d.session, bare).properties.count("isrealtimestream") == 0);
+  // With an inputstream.adaptive that rotates keys the protected stream plays, and a failure still has the clear one.
+  Player rotates = kOmega;
+  rotates.keyRotation = true;
+  const TranslatedStream keyed = play(copy, kBase, d.session, rotates);
+  CHECK_STR(prop_or(keyed, "streamurl"), kSource);
+  CHECK(keyed.properties.count("inputstream.adaptive.license_type") == 1);
+  CHECK(keyed.fallback);
+  rotates.drmFailed = &before;
+  const TranslatedStream refused = play(copy, kBase, d.session, rotates);
+  CHECK(refused.properties.count("inputstream") == 0);
+  CHECK(refused.properties.count("isrealtimestream") == 0);
+  rotates.drmFailed = nullptr;
+  rotates.widevine = false;
+  CHECK(play(copy, kBase, d.session, rotates).properties.count("inputstream") == 0);
+  rotates.widevine = true;
+  // Nor may a protected stream that Kodi cannot take stop the question being asked for the clear one.
+  const std::string tooLong = "https://cdn.example/" + std::string(1100, 'x');
+  t.answers[manifest] = {302, "", tooLong};
+  t.answers["GET " + tooLong] = {200, "<MPD><ContentProtection/></MPD>"};
+  const TranslatedStream unfit = play(copy, kBase, d.session, rotates);
+  CHECK(has_note(unfit.diagnostics, "value_too_long:streamurl"));
+  CHECK(unfit.properties.count("inputstream") == 0);
+  t.answers[manifest] = {302, "", kSource};
   ChannelDesc only = rotating;
   only.streams.erase(only.streams.begin());
   CHECK(play(only, kBase, d.session, kOmega).properties.empty());
