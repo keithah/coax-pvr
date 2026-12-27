@@ -2,7 +2,7 @@
 
 #include "Report.h"
 
-#include "json.hpp"
+#include <json.hpp>
 
 #include <deque>
 #include <regex>
@@ -38,6 +38,9 @@ std::string cleaned(std::string line)
   static const std::regex home(R"((/Users/|/home/|\\Users\\)[^/\\'"]+)");
   // A sound device often has its owner's name ("Sam's AirPods").
   static const std::regex device(R"(((default|output) device|trying to open device|m_device\w*\s*:|m_displayName\w*\s*:) .*)");
+  // A header, cookie or key and whatever follows it: coax's cleaner does not know these.
+  static const std::regex secret(R"((authorization|bearer|cookie|api[-_]?key|license_key|token|passw(or)?d|session(id)?=).*)",
+                                 std::regex::icase);
   // coax's cleaner takes a dotted name for a host's.
   static const std::regex dotted(R"(\b(pvr|inputstream)\.(coax|adaptive|ffmpegdirect)\b)");
   if (line.size() > 500)
@@ -46,6 +49,7 @@ std::string cleaned(std::string line)
   line = std::regex_replace(line, dotted, "$1 $2");
   line = std::regex_replace(line, host, "$1=<address>");
   line = std::regex_replace(line, home, "$1<user>");
+  line = std::regex_replace(line, secret, "$1 <removed>");
   return std::regex_replace(line, device, "$1 <device>");
 }
 
@@ -58,13 +62,14 @@ std::string body_of(const json& fields)
 ReportAnswer answer_of(const HttpResponse& response, const char* key)
 {
   const json body = json::parse(response.body, nullptr, false);
-  const bool ok = response.status == 200 && body.is_object();
+  // A 200 without the field asked for is no answer: an empty log must not go out as the log.
+  const bool ok = response.status == 200 && body.is_object() && body.contains(key) && body[key].is_string();
   const char* const wantedKey = ok ? key : "error";
   std::string text;
   if (body.is_object() && body.contains(wantedKey) && body[wantedKey].is_string())
     text = body[wantedKey].get<std::string>();
   if (!ok && text.empty() && response.status != 0)
-    text = "HTTP " + std::to_string(response.status);
+    text = (response.status == 200 ? "coax gave an unreadable answer, HTTP " : "HTTP ") + std::to_string(response.status);
   return {ok, text};
 }
 
@@ -95,10 +100,10 @@ ReportAnswer takes_reports(Session& session, const std::string& base)
   const HttpResponse response = session.get(base + "/client/v1/capabilities", {});
   const json body = json::parse(response.body, nullptr, false);
   if (response.status != 200 || !body.is_object())
-    return answer_of(response, "");
+    return answer_of(response, "report");
   const auto report = body.find("report");
   if (report == body.end() || *report != true)
-    return {false, "This coax does not take reports. Update coax."};
+    return {false, "", true};
   return {true, ""};
 }
 

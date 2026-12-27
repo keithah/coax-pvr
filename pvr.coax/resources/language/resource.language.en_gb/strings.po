@@ -85,3 +85,7 @@ msgstr "The log that will be sent"
 msgctxt "#30708"
 msgid "Sent. The report is waiting on your coax server, to be looked over and posted from its web page."
 msgstr "Sent. The report is waiting on your coax server, to be looked over and posted from its web page."
+
+msgctxt "#30709"
+msgid "This coax does not take reports. Update coax."
+msgstr "This coax does not take reports. Update coax."

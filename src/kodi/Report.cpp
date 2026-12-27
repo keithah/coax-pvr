@@ -62,12 +62,15 @@ std::string logTail()
 } // namespace
 
 // The dialogs are open without m_mutex: playback and the guide go on under them.
+// shortcut: the calls hold it, m_session is not thread safe; give reports their own session if a slow link shows.
 void CInstanceCoax::reportProblem()
 {
   namespace dialogs = ::kodi::gui::dialogs;
   const std::string title = text(30700, "Report a problem");
   const auto say = [&title](const std::string& words) { dialogs::OK::ShowAndGetInput(title, words); };
   const auto failed = [&say](const core::ReportAnswer& answer) {
+    if (answer.tooOld)
+      return say(text(30709, "This coax does not take reports. Update coax."));
     say(answer.text.empty() ? text(30701, "The coax server can't be reached.") : answer.text);
   };
 

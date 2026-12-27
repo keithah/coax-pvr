@@ -18,10 +18,12 @@ std::string report_log(const std::string& kodiLog, std::size_t maxLines = 2000);
 struct ReportAnswer
 {
   bool ok{false};
-  std::string text; // the cleaned log, or why it did not work ("" when nothing answered)
+  // Worked: the cleaned log (preview), the report's id (send), "" (takes_reports). Else why ("" when nothing answered).
+  std::string text;
+  bool tooOld{false}; // this coax takes no reports
 };
 
-// Whether this coax takes reports. Signs in first when coax asks for it, so that the two calls below carry the token.
+// Whether this coax takes reports.
 ReportAnswer takes_reports(Session& session, const std::string& base);
 ReportAnswer report_preview(Session& session, const std::string& base, const std::string& log);
 ReportAnswer send_report(Session& session, const std::string& base, const std::string& what, const std::string& log,

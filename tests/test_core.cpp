@@ -978,8 +978,26 @@ void test_report_calls()
   CHECK(!sent.ok);
   CHECK_STR(sent.text, "Five reports wait.");
   CHECK(t.requests.back().body.find("\"what\":\"no sound\"") != std::string::npos);
+  // A new token is fetched by the POST itself: capabilities needs none.
+  CHECK(!d.session.authorization(kBase).empty());
+  t.guard = "tok2";
+  t.answers["POST " + kBase + "/client/v1/login"] = {200, "{\"token\":\"tok2\"}"};
+  CHECK_STR(report_preview(d.session, kBase, "x").text, "clean");
+
+  t.answers["POST " + kBase + "/client/v1/report/preview"] = {200, "{}"};
+  const ReportAnswer empty = report_preview(d.session, kBase, "x");
+  CHECK(!empty.ok);
+  CHECK_STR(empty.text, "coax gave an unreadable answer, HTTP 200");
   t.answers["GET " + kBase + "/client/v1/capabilities"] = {200, "{}"};
-  CHECK(!takes_reports(d.session, kBase).ok);
+  CHECK(takes_reports(d.session, kBase).tooOld);
+  t.answers["GET " + kBase + "/client/v1/capabilities"] = {0, ""};
+  CHECK_STR(takes_reports(d.session, kBase).text, "");
+
+  for (const char* line : {"Authorization: Bearer SECRET", "cookie: a=SECRET", "x-api-key=SECRET",
+                           "license_key = <x>|Authorization=Bearer%20SECRET", "access_token=SECRET", "session=SECRET"})
+    CHECK(report_log(std::string("2026-01-01 debug ffmpeg: ") + line + "\n").find("SECRET") == std::string::npos);
+  CHECK(report_log("2026-01-01 info VideoPlayer: C:\\Users\\sam\\x\r\n").find("sam") == std::string::npos);
+  CHECK(report_log("2026-01-01 info VideoPlayer: " + std::string(900, 'a') + "\n").size() == 501);
 }
 
 } // namespace
