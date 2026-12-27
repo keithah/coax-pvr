@@ -107,6 +107,13 @@ instance. On remote instances, enter the same tunnel URL and account on each one
 If two lineups are turned on and Lineup ID is empty, the add-on uses the first turned-on lineup coax lists.
 
 
+## What coax's Status page shows
+
+With a coax that asks for it, the add-on tells it what Kodi plays: the channel and kind of stream, how long, the picture
+size and frame rate, the time to the first picture and the times Kodi stopped to buffer, also for DRM channels. It goes
+to your coax server only. Kodi tells it this over the same control connection as below (port 9090), so with *Allow
+remote control from applications on this system* off nothing is sent.
+
 ## Report a problem
 
 Open **Report a problem** from a channel's context menu or from **Settings > PVR & Live TV > General >

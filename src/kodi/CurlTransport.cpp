@@ -34,6 +34,11 @@ size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
   return total;
 }
 
+int abortCallback(void* abort, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+{
+  return static_cast<const std::atomic<bool>*>(abort)->load() ? 1 : 0;
+}
+
 void globalInitOnce()
 {
   static std::once_flag flag;
@@ -128,8 +133,13 @@ core::HttpResponse CurlTransport::request(const std::string& url, const std::str
     // is an answer (the DRM manifest) or an HTTP-status diagnostic.
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
-    // coax asks the source for a DRM manifest itself and gives that 20 s.
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, m_timeout);
+    if (m_abort != nullptr)
+    {
+      curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+      curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, abortCallback);
+      curl_easy_setopt(curl, CURLOPT_XFERINFODATA, m_abort);
+    }
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
 #ifdef __ANDROID__
     // The libcurl built into the Android add-on knows no certificate store: use Kodi's.
@@ -147,8 +157,10 @@ core::HttpResponse CurlTransport::request(const std::string& url, const std::str
     const CURLcode rc = curl_easy_perform(curl);
     if (rc != CURLE_OK)
     {
-      ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: request to %s failed: %s", url.substr(0, url.find('?')).c_str(), // a source's query may be signed
-                  curl_easy_strerror(rc));
+      if (m_abort == nullptr)
+        ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: request to %s failed: %s",
+                    url.substr(0, url.find('?')).c_str(), // a source's query may be signed
+                    curl_easy_strerror(rc));
       return core::HttpResponse{0, ""};
     }
     long status = 0;
