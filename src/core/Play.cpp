@@ -148,6 +148,7 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       if (out.diagnostics.empty())
       {
         out.diagnostics = passed;
+        out.stream = s.encrypted ? s.drm.type : s.kind == StreamKind::Ts ? "ts" : "hls";
         // Not once it has failed: a clear stream that cannot be set up would have the two reopening for ever.
         out.fallback = !failed && s.encrypted && std::any_of(streams.begin(), streams.end(), clear);
         return out;
