@@ -13,9 +13,11 @@
 #include "Mdns.h"
 #include "Parse.h"
 #include "Play.h"
+#include "Report.h"
 #include "Session.h"
 #include "Translate.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -943,6 +945,43 @@ void test_drm_watch()
   CHECK(!again.fallback && again.properties.count("inputstream.adaptive.license_type") == 1);
 }
 
+void test_report_log()
+{
+  const std::string log =
+      "2026-12-26 07:50:00.042 T:1    info <general>: pvr.coax: play uid=1 http://10.0.0.2:7780/stream/x?t=secret\n"
+      "2026-12-26 07:50:01.000 T:1    info <general>: Addon Manager: Found addon: 'plugin.video.x'\n"
+      "2026-12-26 07:50:02.000 T:1    info <general>: virtual bool CAESink::Initialize(): Opening default device Sam's AirPods\n"
+      "        m_displayName     : ActiveAE Sam\n"
+      "2026-12-26 07:50:03.000 T:1 warning <general>: VideoPlayer: /Users/sam/x host=tv.example failed\r\n";
+  const std::string out = report_log(log);
+  CHECK(out.find("secret") == std::string::npos && out.find("10.0.0.2") == std::string::npos);
+  CHECK(out.find("Sam") == std::string::npos && out.find("/sam/") == std::string::npos);
+  CHECK(out.find("tv.example") == std::string::npos && out.find("Addon Manager") == std::string::npos);
+  CHECK(out.find("pvr coax: play uid=1 <address>") != std::string::npos);
+  CHECK(std::count(out.begin(), out.end(), '\n') == 3);
+  CHECK_STR(report_log(log, 1).substr(0, 23), "2026-12-26 07:50:03.000");
+}
+
+void test_report_calls()
+{
+  FakeTransport t;
+  Desk d(t);
+  d.session.configure(kBase, "keith", "pw");
+  t.guard = "tok";
+  t.answers["POST " + kBase + "/client/v1/login"] = {200, "{\"token\":\"tok\"}"};
+  t.answers["GET " + kBase + "/client/v1/capabilities"] = {200, "{\"report\":true}"};
+  t.answers["POST " + kBase + "/client/v1/report/preview"] = {200, "{\"what\":\"\",\"log\":\"clean\"}"};
+  t.answers["POST " + kBase + "/client/v1/report"] = {429, "{\"error\":\"Five reports wait.\"}"};
+  CHECK(takes_reports(d.session, kBase).ok);
+  CHECK_STR(report_preview(d.session, kBase, "raw \xff").text, "clean");
+  const ReportAnswer sent = send_report(d.session, kBase, "no sound", "", "1", "Linux");
+  CHECK(!sent.ok);
+  CHECK_STR(sent.text, "Five reports wait.");
+  CHECK(t.requests.back().body.find("\"what\":\"no sound\"") != std::string::npos);
+  t.answers["GET " + kBase + "/client/v1/capabilities"] = {200, "{}"};
+  CHECK(!takes_reports(d.session, kBase).ok);
+}
+
 } // namespace
 
 int main()
@@ -962,6 +1001,8 @@ int main()
   test_play_widevine();
   test_play_fairplay();
   test_mdns();
+  test_report_log();
+  test_report_calls();
 
   std::cout << "test_core: " << g_checks << " checks, " << g_failures
             << " failures\n";

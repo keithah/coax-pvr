@@ -103,6 +103,14 @@ HttpResponse Session::post(const std::string& url, const std::string& body, cons
   return m_transport.post(url, body, headers);
 }
 
+HttpResponse Session::post_api(const std::string& url, const std::string& body)
+{
+  Headers headers{{"Content-Type", "application/json"}};
+  if (!m_base.empty() && starts_with(url, m_base + "/client/v1/") && !authorization(m_base).empty())
+    headers["Authorization"] = authorization(m_base);
+  return m_transport.post(url, body, headers);
+}
+
 bool Session::sign_in()
 {
   if (m_user.empty() || m_password.empty() || m_refused || now() < m_retry)

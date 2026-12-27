@@ -65,6 +65,9 @@ public:
   HttpResponse post(const std::string& url, const std::string& body,
                     const Headers& headers) override;
 
+  // A JSON POST to coax's client API, with the token when it is the typed server. It does not sign in: a GET does.
+  HttpResponse post_api(const std::string& url, const std::string& body);
+
   // "Bearer <token>" for a request to base, or "".
   std::string authorization(const std::string& base) const;
   // Whether base is the typed server and there is a token or an account for it.

@@ -113,6 +113,8 @@ CInstanceCoax::CInstanceCoax(const ::kodi::addon::IInstanceInfo& instance)
     m_session.restore(core::parse_saved_token(readFile(path)));
     m_session.configure(m_serverUrl, m_username, m_password);
     m_events.start();
+    AddMenuHook(::kodi::addon::PVRMenuhook(1, 30700, PVR_MENUHOOK_SETTING));
+    AddMenuHook(::kodi::addon::PVRMenuhook(2, 30700, PVR_MENUHOOK_CHANNEL));
   }
   catch (...)
   {
@@ -608,6 +610,8 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
     player.drmFailed = &drmFailed;
     const core::TranslatedStream translated = core::play(*ch, m_channelsBase, m_session, player);
     m_events.handed(uid, translated.fallback);
+    ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: play uid=%u '%s'%s", uid, ch->name.c_str(),
+                translated.fallback ? ", protected with a clear fallback" : "");
     for (const auto& note : translated.diagnostics)
       ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: play uid=%u: skipped a stream: %s", uid, note.c_str());
 

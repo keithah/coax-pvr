@@ -106,6 +106,16 @@ instance. On remote instances, enter the same tunnel URL and account on each one
 
 If two lineups are turned on and Lineup ID is empty, the add-on uses the first turned-on lineup coax lists.
 
+
+## Report a problem
+
+Open **Report a problem** from a channel's context menu or from **Settings > PVR & Live TV > General >
+Client specific settings**. Type what happened, read the log if you like, and send. The report goes to your coax server, not
+to GitHub: somebody who manages coax reads it on its web page and posts it. It needs a coax that takes reports.
+
+The log is the end of this run's Kodi log, only the lines about this add-on and playback. Addresses, user names in
+file paths and audio device names are taken out, and coax cleans it again. That is automatic and can miss things.
+Send it before you restart Kodi: a restart starts a new log. There is no screenshot.
 ## DRM channels
 
 Some channels are encrypted by their source (Widevine on most platforms, FairPlay on Apple devices). Kodi plays them

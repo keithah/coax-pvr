@@ -49,3 +49,39 @@ msgstr "Name of a coax account. Needed away from home, and at home when coax req
 msgctxt "#30605"
 msgid "Password of that account. It is sent only to the server URL above."
 msgstr "Password of that account. It is sent only to the server URL above."
+
+msgctxt "#30700"
+msgid "Report a problem"
+msgstr "Report a problem"
+
+msgctxt "#30701"
+msgid "The coax server can't be reached."
+msgstr "The coax server can't be reached."
+
+msgctxt "#30702"
+msgid "What happened"
+msgstr "What happened"
+
+msgctxt "#30703"
+msgid "It goes to your coax server and is posted only after somebody there looks it over. Logins, tokens and addresses are removed automatically, which can miss things. The log names the channels you watched: read it first."
+msgstr "It goes to your coax server and is posted only after somebody there looks it over. Logins, tokens and addresses are removed automatically, which can miss things. The log names the channels you watched: read it first."
+
+msgctxt "#30704"
+msgid "Send with the log"
+msgstr "Send with the log"
+
+msgctxt "#30705"
+msgid "Send without the log"
+msgstr "Send without the log"
+
+msgctxt "#30706"
+msgid "Read the log"
+msgstr "Read the log"
+
+msgctxt "#30707"
+msgid "The log that will be sent"
+msgstr "The log that will be sent"
+
+msgctxt "#30708"
+msgid "Sent. The report is waiting on your coax server, to be looked over and posted from its web page."
+msgstr "Sent. The report is waiting on your coax server, to be looked over and posted from its web page."
