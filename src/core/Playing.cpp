@@ -15,6 +15,9 @@ using json = nlohmann::json;
 constexpr std::int64_t kStartLimit = 120000; // a stream with no picture by then is given up
 constexpr std::int64_t kSeekGrace = 5000;    // buffering this soon after a seek is the seek
 constexpr int kGone = 5;                     // Kodi's stop went missing
+// A channel changed while the one before was still starting shows that one's start and stop after the new tune.
+constexpr std::int64_t kEarlyStop = 10000;
+constexpr std::int64_t kNextStart = 2000;
 
 // The object at key, or an empty one.
 json object(const json& from, const char* key)
@@ -48,11 +51,16 @@ void Playing::tune(std::uint32_t uid, const std::string& stream, const PlayingSe
                    std::int64_t nowMs)
 {
   const bool again = active() && m_held && uid == m_uid && !stream.empty();
+  // Nothing to play: Kodi may stay on the channel before, whose own stop ends it.
+  if (stream.empty())
+  {
+    if (m_held || !m_ending.empty())
+      stop(nowMs);
+    return;
+  }
   if (!again)
   {
     stop(nowMs);
-    if (stream.empty())
-      return;
     Playing fresh;
     fresh.send = std::move(send);
     fresh.newId = std::move(newId);
@@ -64,10 +72,17 @@ void Playing::tune(std::uint32_t uid, const std::string& stream, const PlayingSe
   m_server = server;
   m_stream = stream;
   m_waitingSince = nowMs;
-  m_opened = m_picture = m_held = false;
+  clearStream();
+  m_held = false;
+  report("s", nowMs);
+}
+
+void Playing::clearStream()
+{
+  m_opened = m_picture = false;
   m_gone = m_width = m_height = 0;
   m_fps = 0;
-  report("s", nowMs);
+  m_ending.clear();
 }
 
 void Playing::kodi(const std::string& message, bool reopening, std::int64_t nowMs)
@@ -111,7 +126,12 @@ void Playing::kodi(const std::string& message, bool reopening, std::int64_t nowM
         return;
       if (m_stalls < 0)
         m_stalls = 0;
-      if (*caching == true && m_state == "p" && nowMs >= m_noStallBefore)
+      if (*caching == false)
+      {
+        if (nowMs >= m_noStallBefore)
+          m_settled = true;
+      }
+      if (*caching == true && m_state == "p" && m_settled)
       {
         ++m_stalls;
         m_stallStart = nowMs;
@@ -132,13 +152,26 @@ void Playing::kodi(const std::string& message, bool reopening, std::int64_t nowM
   const bool channel = type != item.end() && *type == "channel";
   if (*method == "Player.OnPlay")
   {
+    if (!m_ending.empty() && channel)
+    {
+      // The start and stop just seen were the channel before: this is ours.
+      clearStream();
+      m_opened = true;
+      m_msd = -1;
+      m_stalls = -1;
+      m_stalled = 0;
+      if (m_state != "s")
+        report("s", nowMs);
+    }
+    else if (!m_ending.empty())
+      end(m_ending, nowMs);
     // A second one, or one for something else, is not ours: the play before it is over.
-    if (m_opened || !channel)
+    else if (m_opened || !channel)
       end("q", nowMs);
     else
       m_opened = true;
   }
-  else if (!m_opened)
+  else if (!m_opened || !m_ending.empty())
     return; // the stop of what played before comes ahead of our OnPlay
   else if (*method == "Player.OnStop")
   {
@@ -152,11 +185,18 @@ void Playing::kodi(const std::string& message, bool reopening, std::int64_t nowM
       m_state = "s";
     }
     else
-      end(ended != data.end() && *ended == true ? "e" : "q", nowMs);
+    {
+      const char* const state = ended != data.end() && *ended == true ? "e" : "q";
+      if (nowMs - m_waitingSince >= kEarlyStop)
+        return end(state, nowMs);
+      m_ending = state;
+      m_endAt = nowMs + kNextStart;
+    }
   }
   else if (*method == "Player.OnAVStart" && !m_picture)
   {
     m_picture = true;
+    m_settled = false;
     if (m_msd < 0)
       m_msd = nowMs - m_tapped;
     report("p", nowMs);
@@ -169,14 +209,22 @@ void Playing::kodi(const std::string& message, bool reopening, std::int64_t nowM
   else if (*method == "Player.OnResume" && m_state == "a")
     report("p", nowMs);
   else if (*method == "Player.OnSeek")
+  {
     m_noStallBefore = nowMs + kSeekGrace;
+    m_settled = false;
+  }
 }
 
 void Playing::tick(std::int64_t nowMs)
 {
   if (!active())
     return;
-  if (!m_picture && nowMs - m_waitingSince >= kStartLimit)
+  if (!m_ending.empty())
+  {
+    if (nowMs >= m_endAt)
+      end(m_ending, nowMs);
+  }
+  else if (!m_picture && nowMs - m_waitingSince >= kStartLimit)
     end("q", nowMs);
   else if (m_every > 0 && !m_held && nowMs - m_sent >= m_every * 1000LL)
     report(m_state, nowMs);
@@ -185,7 +233,7 @@ void Playing::tick(std::int64_t nowMs)
 void Playing::stop(std::int64_t nowMs)
 {
   if (active())
-    end("q", nowMs);
+    end(m_ending.empty() ? "q" : m_ending, nowMs);
 }
 
 void Playing::interval(const std::string& play, int seconds)
@@ -203,7 +251,9 @@ void Playing::endStall(std::int64_t nowMs)
 void Playing::end(const std::string& state, std::int64_t nowMs)
 {
   endStall(nowMs);
-  report(state, nowMs);
+  const std::string last = state; // may be m_ending itself
+  report(last, nowMs);
+  m_ending.clear();
   m_play.clear();
 }
 

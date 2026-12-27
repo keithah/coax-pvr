@@ -1075,6 +1075,7 @@ void test_playing_sequence()
   r.buffering(true, 65000); // the seek's own
   CHECK(r.sent.empty());
   r.buffering(false, 66000);
+  r.buffering(false, 69000); // past it
   r.buffering(true, 70000);
   r.buffering(false, 72000);
   CHECK_STR(r.states(), "r1 p1 ");
@@ -1101,7 +1102,8 @@ void test_playing_ends()
   CHECK_STR(r.states(), "p2 q2 ");
   r.tune(7, "hls", 30);
   r.event("OnPlay", 31);
-  r.event("OnStop", 32, "channel", true);
+  r.event("OnStop", 32, "channel", true); // held: it could be the channel before
+  r.playing.tick(2032);
   CHECK_STR(r.states(), "s3 e3 ");
   r.tune(7, "hls", 40); // never starts
   r.playing.tick(30040);
@@ -1114,6 +1116,56 @@ void test_playing_ends()
   CHECK_STR(r.states(), "s5 q5 ");
   r.tune(9, "", 300000); // nothing to play
   CHECK(r.sent.empty() && !r.playing.active());
+  r.tune(7, "hls", 400000);
+  r.event("OnPlay", 400001);
+  r.event("OnAVStart", 400002);
+  r.tune(9, "", 400003); // Kodi may stay on 7
+  CHECK_STR(r.states(), "s6 p6 ");
+  r.playing.tick(430002);
+  CHECK_STR(r.states(), "p6 ");
+}
+
+// The channel changed while the one before was starting: its start and stop arrive after the new tune.
+void test_playing_zap()
+{
+  for (const bool picture : {false, true})
+  {
+    Reporter r;
+    r.tune(7, "hls", 0);
+    r.tune(8, "hls", 100);
+    r.event("OnPlay", 200); // 7's
+    if (picture)
+      r.event("OnAVStart", 300);
+    r.event("OnStop", 400);
+    r.event("OnPlay", 500); // 8's
+    r.event("OnAVStart", 1500);
+    r.playing.tick(5000);
+    CHECK_STR(r.states(), picture ? "s1 q1 s2 p2 s2 p2 " : "s1 q1 s2 p2 ");
+    CHECK(r.playing.active());
+  }
+  Reporter r;
+  r.tune(7, "hls", 0);
+  r.event("OnPlay", 100);
+  r.event("OnStop", 200); // stopped by the viewer at once
+  r.tune(8, "hls", 300);
+  CHECK_STR(r.states(), "s1 q1 s2 ");
+}
+
+void test_playing_no_false_stall()
+{
+  Reporter r;
+  r.tune(7, "hls", 0);
+  r.event("OnPlay", 100);
+  r.event("OnAVStart", 1000);
+  r.buffering(true, 1100); // still filling at the start
+  r.buffering(false, 2000);
+  r.event("OnSeek", 20000);
+  for (std::int64_t at = 21000; at <= 30000; at += 1000)
+    r.buffering(true, at); // a long seek
+  r.buffering(false, 31000);
+  CHECK_STR(r.states(), "s1 p1 ");
+  r.buffering(true, 32000);
+  CHECK_STR(r.states(), "r1 ");
 }
 
 void test_playing_other_stream_and_body()
@@ -1195,6 +1247,8 @@ int main()
   test_report_calls();
   test_playing_sequence();
   test_playing_ends();
+  test_playing_zap();
+  test_playing_no_false_stall();
   test_playing_other_stream_and_body();
   test_playing_delivery();
 

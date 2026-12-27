@@ -54,6 +54,7 @@ private:
   void report(const std::string& state, std::int64_t nowMs);
   void end(const std::string& state, std::int64_t nowMs);
   void endStall(std::int64_t nowMs);
+  void clearStream(); // what was learned about the stream that plays
 
   std::string m_play; // "": nothing plays
   PlayingServer m_server;
@@ -66,6 +67,9 @@ private:
   std::int64_t m_stallStart = 0;
   std::int64_t m_stalled = 0; // ms
   std::int64_t m_noStallBefore = 0;
+  std::int64_t m_endAt = 0;
+  std::string m_ending; // a stop right after the tune, held: it may be the channel before
+  bool m_settled = false; // Kodi was seen not buffering since the start or the last seek
   std::int64_t m_msd = -1;
   int m_stalls = -1; // -1: Kodi has not said yet whether it is buffering
   int m_every = 30;
