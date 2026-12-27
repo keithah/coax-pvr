@@ -183,6 +183,9 @@ void PlayerEvents::start()
   removeFile(pendingPath());
   m_playing.send = [this](const core::PlayingReport& report) {
     std::lock_guard<std::mutex> lock(m_queueMutex);
+    // While coax cannot be reached the oldest go: each one says all there is to say of its play.
+    if (m_queue.size() >= 10)
+      m_queue.pop_front();
     m_queue.push_back(report);
     m_queued.notify_all();
   };
