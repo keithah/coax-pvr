@@ -13,9 +13,11 @@
 #include "Mdns.h"
 #include "Parse.h"
 #include "Play.h"
+#include "Report.h"
 #include "Session.h"
 #include "Translate.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -943,6 +945,65 @@ void test_drm_watch()
   CHECK(!again.fallback && again.properties.count("inputstream.adaptive.license_type") == 1);
 }
 
+void test_report_log()
+{
+  const std::string log =
+      "2026-12-26 07:50:00.042 T:1    info <general>: pvr.coax: play uid=1 http://10.0.0.2:7780/stream/x?t=secret\n"
+      "2026-12-26 07:50:01.000 T:1    info <general>: Addon Manager: Found addon: 'plugin.video.x'\n"
+      "2026-12-26 07:50:02.000 T:1    info <general>: virtual bool CAESink::Initialize(): Opening default device Sam's AirPods\n"
+      "        m_displayName     : ActiveAE Sam\n"
+      "2026-12-26 07:50:03.000 T:1 warning <general>: VideoPlayer: /Users/sam/x host=tv.example failed\r\n";
+  const std::string out = report_log(log);
+  CHECK(out.find("secret") == std::string::npos && out.find("10.0.0.2") == std::string::npos);
+  CHECK(out.find("Sam") == std::string::npos && out.find("/sam/") == std::string::npos);
+  CHECK(out.find("tv.example") == std::string::npos && out.find("Addon Manager") == std::string::npos);
+  CHECK(out.find("pvr coax: play uid=1 <address>") != std::string::npos);
+  CHECK(std::count(out.begin(), out.end(), '\n') == 3);
+  CHECK_STR(report_log(log, 1).substr(0, 23), "2026-12-26 07:50:03.000");
+}
+
+void test_report_calls()
+{
+  FakeTransport t;
+  Desk d(t);
+  d.session.configure(kBase, "keith", "pw");
+  t.guard = "tok";
+  t.answers["POST " + kBase + "/client/v1/login"] = {200, "{\"token\":\"tok\"}"};
+  t.answers["GET " + kBase + "/client/v1/capabilities"] = {200, "{\"report\":true}"};
+  t.answers["POST " + kBase + "/client/v1/report/preview"] = {200, "{\"what\":\"\",\"log\":\"clean\"}"};
+  t.answers["POST " + kBase + "/client/v1/report"] = {429, "{\"error\":\"Five reports wait.\"}"};
+  CHECK(takes_reports(d.session, kBase).ok);
+  CHECK_STR(report_preview(d.session, kBase, "raw \xff").text, "clean");
+  const ReportAnswer sent = send_report(d.session, kBase, "no sound", "", "1", "Linux");
+  CHECK(!sent.ok);
+  CHECK_STR(sent.text, "Five reports wait.");
+  CHECK(t.requests.back().body.find("\"what\":\"no sound\"") != std::string::npos);
+  // A new token is fetched by the POST itself: capabilities needs none.
+  CHECK(!d.session.authorization(kBase).empty());
+  t.guard = "tok2";
+  t.answers["POST " + kBase + "/client/v1/login"] = {200, "{\"token\":\"tok2\"}"};
+  CHECK_STR(report_preview(d.session, kBase, "x").text, "clean");
+
+  t.answers["POST " + kBase + "/client/v1/report/preview"] = {200, "{}"};
+  const ReportAnswer empty = report_preview(d.session, kBase, "x");
+  CHECK(!empty.ok);
+  CHECK_STR(empty.text, "coax gave an unreadable answer, HTTP 200");
+  t.answers["GET " + kBase + "/client/v1/capabilities"] = {200, "{}"};
+  CHECK(takes_reports(d.session, kBase).tooOld);
+  t.answers["GET " + kBase + "/client/v1/capabilities"] = {0, ""};
+  CHECK_STR(takes_reports(d.session, kBase).text, "");
+
+  for (const char* line : {"Authorization: Bearer SECRET", "cookie: a=SECRET", "x-api-key=SECRET",
+                           "license_key = <x>|Authorization=Bearer%20SECRET", "access_token=SECRET", "session=SECRET"})
+    CHECK(report_log(std::string("2026-01-01 debug ffmpeg: ") + line + "\n").find("SECRET") == std::string::npos);
+  CHECK(report_log("2026-01-01 info VideoPlayer: C:\\Users\\sam\\x\r\n").find("sam") == std::string::npos);
+  CHECK(report_log("2026-01-01 info VideoPlayer: " + std::string(900, 'a') + "\n").size() == 501);
+  std::string full;
+  for (int i = 0; i < 2000; ++i)
+    full += "2026-01-01 info VideoPlayer: " + std::string(900, 'a') + "\n";
+  CHECK(report_log(full).size() <= 1000000);
+}
+
 } // namespace
 
 int main()
@@ -962,6 +1023,8 @@ int main()
   test_play_widevine();
   test_play_fairplay();
   test_mdns();
+  test_report_log();
+  test_report_calls();
 
   std::cout << "test_core: " << g_checks << " checks, " << g_failures
             << " failures\n";

@@ -67,6 +67,12 @@ bool Session::has_account(const std::string& base) const
 
 HttpResponse Session::get(const std::string& url, const Headers& headers)
 {
+  return signed_in(url, headers, [&](const Headers& all) { return m_transport.get(url, all); });
+}
+
+HttpResponse Session::signed_in(const std::string& url, const Headers& headers,
+                                const std::function<HttpResponse(const Headers&)>& transport)
+{
   sign_out_old();
   const bool typed = !m_base.empty() && starts_with(url, m_base + "/client/v1/");
   const auto send = [&]() {
@@ -74,7 +80,7 @@ HttpResponse Session::get(const std::string& url, const Headers& headers)
     const std::string bearer = typed ? authorization(m_base) : "";
     if (!bearer.empty())
       all["Authorization"] = bearer;
-    return m_transport.get(url, all);
+    return transport(all);
   };
   const bool hadToken = typed && !m_saved.token.empty();
   HttpResponse out = send();
@@ -101,6 +107,12 @@ HttpResponse Session::get(const std::string& url, const Headers& headers)
 HttpResponse Session::post(const std::string& url, const std::string& body, const Headers& headers)
 {
   return m_transport.post(url, body, headers);
+}
+
+HttpResponse Session::post_api(const std::string& url, const std::string& body)
+{
+  return signed_in(url, {{"Content-Type", "application/json"}},
+                   [&](const Headers& all) { return m_transport.post(url, body, all); });
 }
 
 bool Session::sign_in()

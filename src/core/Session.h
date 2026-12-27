@@ -65,12 +65,18 @@ public:
   HttpResponse post(const std::string& url, const std::string& body,
                     const Headers& headers) override;
 
+  // A JSON POST to coax's client API. It signs in as get() does when coax answers 401.
+  HttpResponse post_api(const std::string& url, const std::string& body);
+
   // "Bearer <token>" for a request to base, or "".
   std::string authorization(const std::string& base) const;
   // Whether base is the typed server and there is a token or an account for it.
   bool has_account(const std::string& base) const;
 
 private:
+  // Sends with the token when url is the typed server's client API; on a 401 signs in and sends again.
+  HttpResponse signed_in(const std::string& url, const Headers& headers,
+                         const std::function<HttpResponse(const Headers&)>& transport);
   bool sign_in();
   void forget_token();
   void sign_out_old();

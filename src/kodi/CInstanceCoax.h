@@ -120,7 +120,13 @@ public:
   PVR_ERROR GetEPGForChannel(int channelUid, time_t start, time_t end,
                              ::kodi::addon::PVREPGTagsResultSet& results) override;
 
+  // Report a problem (Report.cpp), the one menu hook there is.
+  PVR_ERROR CallSettingsMenuHook(const ::kodi::addon::PVRMenuhook& menuhook) override;
+  PVR_ERROR CallChannelMenuHook(const ::kodi::addon::PVRMenuhook& menuhook,
+                                const ::kodi::addon::PVRChannel& channel) override;
+
 private:
+  void reportProblem();
   // Helpers suffixed Locked require m_mutex to be held by the caller.
   // fetchChannelsLocked refreshes m_channels from the server and
   // returns true when the fetch worked (the cache is known-good, even

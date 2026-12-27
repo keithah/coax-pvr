@@ -77,6 +77,8 @@ set(PVRCOAX_SOURCES src/kodi/addon.cpp
                     src/kodi/CurlTransport.cpp
                     src/kodi/LocalDiscovery.cpp
                     src/kodi/PlayerEvents.cpp
+                    src/kodi/Report.cpp
+                    src/core/Report.cpp
                     src/core/CoaxClient.cpp
                     src/core/DrmWatch.cpp
                     src/core/Mdns.cpp
@@ -95,6 +97,7 @@ set(PVRCOAX_HEADERS src/kodi/CInstanceCoax.h
                     src/core/Types.h
                     src/core/Parse.h
                     src/core/Play.h
+                    src/core/Report.h
                     src/core/Session.h
                     src/core/Translate.h)
 
