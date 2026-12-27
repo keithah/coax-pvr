@@ -77,7 +77,9 @@ ReportAnswer answer_of(const HttpResponse& response, const char* key)
 
 std::string report_log(const std::string& kodiLog, std::size_t maxLines)
 {
+  constexpr std::size_t kMostBytes = 1000000; // coax refuses a longer log
   std::deque<std::string> kept;
+  std::size_t bytes = 0;
   std::istringstream in(kodiLog);
   for (std::string line; std::getline(in, line);)
   {
@@ -86,8 +88,12 @@ std::string report_log(const std::string& kodiLog, std::size_t maxLines)
     if (!wanted(line))
       continue;
     kept.push_back(cleaned(std::move(line)));
-    if (kept.size() > maxLines)
+    bytes += kept.back().size() + 1;
+    while (kept.size() > maxLines || bytes > kMostBytes)
+    {
+      bytes -= kept.front().size() + 1;
       kept.pop_front();
+    }
   }
   std::string out;
   for (const std::string& line : kept)

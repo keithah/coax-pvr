@@ -998,6 +998,10 @@ void test_report_calls()
     CHECK(report_log(std::string("2026-01-01 debug ffmpeg: ") + line + "\n").find("SECRET") == std::string::npos);
   CHECK(report_log("2026-01-01 info VideoPlayer: C:\\Users\\sam\\x\r\n").find("sam") == std::string::npos);
   CHECK(report_log("2026-01-01 info VideoPlayer: " + std::string(900, 'a') + "\n").size() == 501);
+  std::string full;
+  for (int i = 0; i < 2000; ++i)
+    full += "2026-01-01 info VideoPlayer: " + std::string(900, 'a') + "\n";
+  CHECK(report_log(full).size() <= 1000000);
 }
 
 } // namespace
