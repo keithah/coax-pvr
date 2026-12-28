@@ -1293,6 +1293,17 @@ void test_playing_unheard()
     CHECK(r.sent.size() == 1 && nlohmann::json::parse(r.sent.at(0).body)["cmcd"]["bsda"] == 2000);
     CHECK_STR(r.states(), "q1 ");
   }
+  for (const std::string type : {"channel", "movie"})
+  {
+    Reporter r; // lost before a picture: the channel's own goes on, a movie's ends it
+    r.tune(7, "hls", 0);
+    r.event("OnPlay", 100);
+    r.playing.listening(false, 500);
+    r.playing.listening(true, 900);
+    r.event("OnAVStart", 1500, type);
+    CHECK_STR(r.states(), type == "movie" ? "s1 q1 " : "s1 p1 ");
+    CHECK(r.playing.active() == (type == "channel"));
+  }
   {
     Reporter r; // lost right after its stop
     r.tune(7, "hls", 0);
