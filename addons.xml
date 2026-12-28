@@ -39,12 +39,13 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.2"
+  version="0.0.3"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.6"/>
+<import addon="kodi.binary.global.gui" minversion="5.15.0" version="5.15.1"/>
 <import addon="kodi.binary.global.filesystem" minversion="1.1.11" version="1.1.11"/>
 <import addon="kodi.binary.global.network" minversion="1.0.0" version="1.0.4"/>
 <import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
@@ -56,10 +57,10 @@
   </requires>
   <extension
     point="kodi.pvrclient"
-    library_linux="pvr.coax.so.0.0.2"/>
+    library_linux="pvr.coax.so.0.0.3"/>
   <extension point="xbmc.addon.metadata">
     <platform>linux-x86_64</platform>
-      <path>releases/Piers-linux-x86_64/pvr.coax+Piers-linux-x86_64-0.0.2.zip</path>
+      <path>releases/Piers-linux-x86_64/pvr.coax+Piers-linux-x86_64-0.0.3.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -82,12 +83,13 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.2"
+  version="0.0.3"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.6"/>
+<import addon="kodi.binary.global.gui" minversion="5.15.0" version="5.15.1"/>
 <import addon="kodi.binary.global.filesystem" minversion="1.1.11" version="1.1.11"/>
 <import addon="kodi.binary.global.network" minversion="1.0.0" version="1.0.4"/>
 <import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
@@ -99,10 +101,10 @@
   </requires>
   <extension
     point="kodi.pvrclient"
-    library_linux="pvr.coax.so.0.0.2"/>
+    library_linux="pvr.coax.so.0.0.3"/>
   <extension point="xbmc.addon.metadata">
     <platform>linux-aarch64</platform>
-      <path>releases/Piers-linux-aarch64/pvr.coax+Piers-linux-aarch64-0.0.2.zip</path>
+      <path>releases/Piers-linux-aarch64/pvr.coax+Piers-linux-aarch64-0.0.3.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -125,12 +127,13 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.2"
+  version="0.0.3"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.6"/>
+<import addon="kodi.binary.global.gui" minversion="5.15.0" version="5.15.1"/>
 <import addon="kodi.binary.global.filesystem" minversion="1.1.11" version="1.1.11"/>
 <import addon="kodi.binary.global.network" minversion="1.0.0" version="1.0.4"/>
 <import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
@@ -142,10 +145,10 @@
   </requires>
   <extension
     point="kodi.pvrclient"
-    library_osx="pvr.coax.0.0.2.dylib"/>
+    library_osx="pvr.coax.0.0.3.dylib"/>
   <extension point="xbmc.addon.metadata">
     <platform>osx-arm64</platform>
-      <path>releases/Piers-osx-arm64/pvr.coax+Piers-osx-arm64-0.0.2.zip</path>
+      <path>releases/Piers-osx-arm64/pvr.coax+Piers-osx-arm64-0.0.3.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -168,12 +171,13 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.2"
+  version="0.0.3"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.6"/>
+<import addon="kodi.binary.global.gui" minversion="5.15.0" version="5.15.1"/>
 <import addon="kodi.binary.global.filesystem" minversion="1.1.11" version="1.1.11"/>
 <import addon="kodi.binary.global.network" minversion="1.0.0" version="1.0.4"/>
 <import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
@@ -185,10 +189,10 @@
   </requires>
   <extension
     point="kodi.pvrclient"
-    library_osx="pvr.coax.0.0.2.dylib"/>
+    library_osx="pvr.coax.0.0.3.dylib"/>
   <extension point="xbmc.addon.metadata">
     <platform>osx-x86_64</platform>
-      <path>releases/Piers-osx-x86_64/pvr.coax+Piers-osx-x86_64-0.0.2.zip</path>
+      <path>releases/Piers-osx-x86_64/pvr.coax+Piers-osx-x86_64-0.0.3.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -211,12 +215,13 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.2"
+  version="0.0.3"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.6"/>
+<import addon="kodi.binary.global.gui" minversion="5.15.0" version="5.15.1"/>
 <import addon="kodi.binary.global.filesystem" minversion="1.1.11" version="1.1.11"/>
 <import addon="kodi.binary.global.network" minversion="1.0.0" version="1.0.4"/>
 <import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
@@ -231,7 +236,7 @@
     library_windows="pvr.coax.dll"/>
   <extension point="xbmc.addon.metadata">
     <platform>windows-x86_64</platform>
-      <path>releases/Piers-windows-x86_64/pvr.coax+Piers-windows-x86_64-0.0.2.zip</path>
+      <path>releases/Piers-windows-x86_64/pvr.coax+Piers-windows-x86_64-0.0.3.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -254,12 +259,13 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.2"
+  version="0.0.3"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.6"/>
+<import addon="kodi.binary.global.gui" minversion="5.15.0" version="5.15.1"/>
 <import addon="kodi.binary.global.filesystem" minversion="1.1.11" version="1.1.11"/>
 <import addon="kodi.binary.global.network" minversion="1.0.0" version="1.0.4"/>
 <import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
@@ -274,7 +280,7 @@
     library_android="libpvr.coax.so"/>
   <extension point="xbmc.addon.metadata">
     <platform>android-aarch64</platform>
-      <path>releases/Piers-android-aarch64/pvr.coax+Piers-android-aarch64-0.0.2.zip</path>
+      <path>releases/Piers-android-aarch64/pvr.coax+Piers-android-aarch64-0.0.3.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -297,12 +303,13 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.2"
+  version="0.0.3"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
 <import addon="kodi.binary.global.main" minversion="2.0.3" version="2.0.4"/>
 <import addon="kodi.binary.global.general" minversion="1.0.4" version="1.0.6"/>
+<import addon="kodi.binary.global.gui" minversion="5.15.0" version="5.15.1"/>
 <import addon="kodi.binary.global.filesystem" minversion="1.1.11" version="1.1.11"/>
 <import addon="kodi.binary.global.network" minversion="1.0.0" version="1.0.4"/>
 <import addon="kodi.binary.instance.pvr" minversion="9.2.0" version="9.2.0"/>
@@ -317,7 +324,7 @@
     library_android="libpvr.coax.so"/>
   <extension point="xbmc.addon.metadata">
     <platform>android-armv7</platform>
-      <path>releases/Piers-android-armv7/pvr.coax+Piers-android-armv7-0.0.2.zip</path>
+      <path>releases/Piers-android-armv7/pvr.coax+Piers-android-armv7-0.0.3.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
