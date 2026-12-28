@@ -132,3 +132,12 @@ repo). The records below are from builds that used the removed `/pvr/v1`.
 - Not tested here: live FairPlay playback, clear-HLS lineup, visual/audio
   review, renumber survival, stream-limit slate, other operating systems
   and clean-machine unsigned load (item 8).
+
+## Verification record — 2026-12-28 (0.0.3, macOS ARM64, Kodi 21.3 and 22.0 RC2)
+
+- The published zips (build run 52392140931) in each Kodi with an empty profile, against a local coax with made-up
+  channels: the add-on turned on, 9 channels loaded, two channels played.
+- coax's Status followed each play: start, picture, frame rate, a channel change, a video file opened over a channel,
+  stop, and quitting Kodi. No false buffering was counted.
+- Not tested: DRM channels, *Report a problem*, pausing (Kodi refused it on this channel), sign-in, and installing on
+  Linux, Windows, Android or an Intel Mac.
