@@ -1190,28 +1190,31 @@ void test_playing_other_stream_and_body()
     return;
   const auto body = nlohmann::json::parse(r.sent.at(0).body);
   CHECK(body == nlohmann::json::parse(
-                    R"({"play":"play-0001","kind":"channel","id":"7","stream":"hls","elapsed":36.0,"width":1920,)"
+                    R"({"play":"play-0001","kind":"channel","id":"7","stream":"hls","width":1920,)"
                     R"("height":1080,"fps":59.94,"cmcd":{"sta":"p","msd":1500,"bsa":1,"bsda":500}})"));
 }
 
 void test_playing_delivery()
 {
-  const PlayingReport report{{kBase, "Bearer t"}, "play-0001", "{\"play\":\"play-0001\"}"};
+  const PlayingReport report{{kBase, "Bearer t"}, "play-0001", 1000, "{\"play\":\"play-0001\"}"};
+  std::int64_t now = 1000;
+  const auto clock = [&now] { return now; };
   const std::string capabilities = "GET " + kBase + "/client/v1/capabilities";
   FakeTransport t;
-  PlayingDelivery delivery(t);
+  PlayingDelivery delivery(t, clock);
   t.answers[capabilities] = {200, "{\"report\":true}"}; // an older coax
   CHECK(delivery.deliver(report) == 0);
   CHECK(delivery.deliver(report) == 0);
   CHECK(t.requests.size() == 1);
 
   FakeTransport u;
-  PlayingDelivery other(u);
+  PlayingDelivery other(u, clock);
   CHECK(other.deliver(report) == -1); // down: asked again with the next report
   u.answers[capabilities] = {200, "{\"playing\":30}"};
   u.answers["POST " + kBase + "/client/v1/playing"] = {500, ""};
+  now = 10500; // the answer took a while: the play is that much older by now
   CHECK(other.deliver(report) == 30);
-  CHECK(u.requests.size() == 3 && u.requests.back().body == report.body);
+  CHECK(u.requests.size() == 3 && u.requests.back().body == "{\"elapsed\":9.5,\"play\":\"play-0001\"}");
   CHECK_STR(u.requests.back().headers.at("Authorization"), "Bearer t");
   CHECK(other.deliver(report) == 30);
   CHECK(u.requests.size() == 4); // no retry, no sign-in

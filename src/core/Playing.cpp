@@ -275,7 +275,6 @@ void Playing::report(const std::string& state, std::int64_t nowMs)
             {"kind", "channel"},
             {"id", std::to_string(m_uid)},
             {"stream", m_stream},
-            {"elapsed", (nowMs - m_tapped) / 1000.0},
             {"cmcd", cmcd}};
   if (m_width > 0 && m_height > 0)
   {
@@ -284,7 +283,7 @@ void Playing::report(const std::string& state, std::int64_t nowMs)
   }
   if (m_fps > 0)
     body["fps"] = m_fps;
-  send({m_server, m_play, body.dump()});
+  send({m_server, m_play, m_tapped, body.dump()});
 }
 
 int PlayingDelivery::deliver(const PlayingReport& report)
@@ -305,7 +304,10 @@ int PlayingDelivery::deliver(const PlayingReport& report)
   if (m_every > 0)
   {
     headers["Content-Type"] = "application/json";
-    m_transport.post(report.server.base + "/client/v1/playing", report.body, headers);
+    // Now, not when it was queued: coax takes the play's start from it.
+    json body = json::parse(report.body);
+    body["elapsed"] = (m_now() - report.tapped) / 1000.0;
+    m_transport.post(report.server.base + "/client/v1/playing", body.dump(), headers);
   }
   return m_every;
 }

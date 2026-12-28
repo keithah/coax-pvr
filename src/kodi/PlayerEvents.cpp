@@ -207,7 +207,7 @@ void PlayerEvents::endPlay()
 
 void PlayerEvents::send()
 {
-  core::PlayingDelivery delivery(m_reportTransport);
+  core::PlayingDelivery delivery(m_reportTransport, now);
   std::unique_lock<std::mutex> lock(m_queueMutex);
   while (!m_abort)
   {

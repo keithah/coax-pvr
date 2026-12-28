@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace coax::core
@@ -25,6 +26,7 @@ struct PlayingReport
 {
   PlayingServer server;
   std::string play;
+  std::int64_t tapped = 0; // when Kodi asked for the channel; PlayingDelivery makes "elapsed" of it as it sends
   std::string body;
 };
 
@@ -86,12 +88,14 @@ private:
 class PlayingDelivery
 {
 public:
-  explicit PlayingDelivery(ITransport& transport) : m_transport(transport) {}
+  PlayingDelivery(ITransport& transport, std::function<std::int64_t()> now)
+    : m_transport(transport), m_now(std::move(now)) {}
   // The server's interval in seconds, 0 when it takes none, -1 when it could not be asked.
   int deliver(const PlayingReport& report);
 
 private:
   ITransport& m_transport;
+  std::function<std::int64_t()> m_now;
   std::string m_play;
   int m_every = 0;
 };
