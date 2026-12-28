@@ -236,6 +236,8 @@ void Playing::kodi(const std::string& message, bool reopening, std::int64_t nowM
   }
   else if (*method == "Player.OnAVStart" && !m_picture)
   {
+    if (m_unsure && !channel)
+      return end("q", nowMs); // it was replaced while Kodi was not heard
     m_picture = true;
     m_settled = false;
     if (m_msd < 0)
