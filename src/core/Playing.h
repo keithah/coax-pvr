@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace coax::core
@@ -25,6 +26,7 @@ struct PlayingReport
 {
   PlayingServer server;
   std::string play;
+  std::int64_t tapped = 0; // when Kodi asked for the channel; PlayingDelivery makes "elapsed" of it as it sends
   std::string body;
 };
 
@@ -44,6 +46,9 @@ public:
             std::int64_t nowMs);
   // One JSON-RPC message from Kodi. reopening: the add-on is about to open this channel again on another stream.
   void kodi(const std::string& message, bool reopening, std::int64_t nowMs);
+  // Kodi's events can be heard, or no longer. What it did meanwhile is asked, and
+  // until it is known only the end of a play coax knows of is reported.
+  void listening(bool on, std::int64_t nowMs);
   void tick(std::int64_t nowMs);
   void stop(std::int64_t nowMs); // the play is over, if there is one
   // The server's capabilities.playing: 0 it takes no reports, below 0 it could not be read.
@@ -74,6 +79,9 @@ private:
   int m_stalls = -1; // -1: Kodi has not said yet whether it is buffering
   int m_every = 30;
   int m_gone = 0; // answers in a row with no player
+  bool m_listening = false;
+  bool m_unsure = false;   // events were missed: not known yet whether this play is on
+  bool m_reported = false; // coax knows of this play
   bool m_opened = false;  // Kodi's OnPlay for this stream came
   bool m_picture = false; // its OnAVStart too
   bool m_held = false;    // waiting for the add-on to open the channel again
@@ -86,12 +94,14 @@ private:
 class PlayingDelivery
 {
 public:
-  explicit PlayingDelivery(ITransport& transport) : m_transport(transport) {}
+  PlayingDelivery(ITransport& transport, std::function<std::int64_t()> now)
+    : m_transport(transport), m_now(std::move(now)) {}
   // The server's interval in seconds, 0 when it takes none, -1 when it could not be asked.
   int deliver(const PlayingReport& report);
 
 private:
   ITransport& m_transport;
+  std::function<std::int64_t()> m_now;
   std::string m_play;
   int m_every = 0;
 };

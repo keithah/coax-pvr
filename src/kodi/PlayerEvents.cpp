@@ -207,7 +207,7 @@ void PlayerEvents::endPlay()
 
 void PlayerEvents::send()
 {
-  core::PlayingDelivery delivery(m_reportTransport);
+  core::PlayingDelivery delivery(m_reportTransport, now);
   std::unique_lock<std::mutex> lock(m_queueMutex);
   while (!m_abort)
   {
@@ -242,7 +242,7 @@ void PlayerEvents::handed(std::uint32_t uid, bool fallback, const std::string& s
   std::lock_guard<std::mutex> lock(m_mutex);
   if (!stream.empty())
     m_tuned = ++g_tunes;
-  m_playing.tune(uid, m_connected ? stream : "", server, tappedMs, now());
+  m_playing.tune(uid, stream, server, tappedMs, now());
   m_watch.handed(fallback ? uid : 0);
   if (fallback)
     writeText(pendingPath(), std::to_string(uid));
@@ -271,11 +271,9 @@ void PlayerEvents::run()
   std::string buffer;
   bool warned = false;
   std::int64_t asked = 0;
-  // Kodi can no longer be heard: the play, if any, is over for coax.
   const auto lost = [this] {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_connected = false;
-    m_playing.stop(now());
+    m_playing.listening(false, now());
   };
   while (!m_stop)
   {
@@ -293,7 +291,7 @@ void PlayerEvents::run()
         continue;
       }
       std::lock_guard<std::mutex> lock(m_mutex);
-      m_connected = true;
+      m_playing.listening(true, now());
     }
     if (now() - asked >= 1000)
     {
