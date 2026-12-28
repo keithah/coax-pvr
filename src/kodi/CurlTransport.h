@@ -13,6 +13,7 @@
 
 #include <curl/curl.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 
@@ -23,6 +24,8 @@ class CurlTransport : public core::ITransport
 {
 public:
   CurlTransport() = default;
+  // For requests nobody waits for: a failure is not logged, and abort set to true ends one that is on its way.
+  CurlTransport(long timeoutSeconds, const std::atomic<bool>* abort) : m_timeout(timeoutSeconds), m_abort(abort) {}
   ~CurlTransport() override;
   CurlTransport(const CurlTransport&) = delete;
   CurlTransport& operator=(const CurlTransport&) = delete;
@@ -44,6 +47,8 @@ private:
   // One handle for every request, so the connection (and its TLS session)
   // to coax is reused. Made on first use; m_mutex held.
   CURL* m_curl = nullptr;
+  const long m_timeout = 25; // coax asks the source for a DRM manifest itself and gives that 20 s
+  const std::atomic<bool>* m_abort = nullptr;
   CURL* handleLocked();
   core::HttpResponse request(const std::string& url, const std::string* body,
                              const core::Headers& headers);

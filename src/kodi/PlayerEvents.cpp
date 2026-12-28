@@ -39,6 +39,9 @@ namespace
 // A channel Kodi died on is tried again after this long: Kodi or the source may have been fixed.
 constexpr std::time_t kCrashMemory = 30 * 24 * 60 * 60;
 
+// Every instance hears the same player: a hand-over by another one ends ours.
+std::atomic<std::uint64_t> g_tunes{0};
+
 // shortcut: one pair of files for all instances; name them by instance if two lineups ever share channel numbers.
 // The channel handed to Kodi and not stopped yet: still there at the next start, Kodi died playing it.
 std::string pendingPath() { return ::kodi::addon::GetUserPath() + "drm_pending"; }
@@ -137,6 +140,16 @@ PlayerEvents::~PlayerEvents()
     return;
   m_stop = true;
   m_thread.join();
+  endPlay();
+  {
+    std::unique_lock<std::mutex> lock(m_queueMutex);
+    m_closing = true;
+    m_queued.notify_all();
+    // The last report gets a moment; a server that does not answer does not hold up Kodi.
+    m_queued.wait_for(lock, std::chrono::seconds(2), [this] { return m_drained; });
+    m_abort = true;
+  }
+  m_sender.join();
   removeFile(pendingPath()); // Kodi is closing, not crashing
 }
 
@@ -168,12 +181,68 @@ void PlayerEvents::start()
   if (!text.empty())
     writeText(crashedPath(), text);
   removeFile(pendingPath());
+  m_playing.send = [this](const core::PlayingReport& report) {
+    std::lock_guard<std::mutex> lock(m_queueMutex);
+    // While coax cannot be reached the oldest go: each one says all there is to say of its play.
+    if (m_queue.size() >= 10)
+      m_queue.pop_front();
+    m_queue.push_back(report);
+    m_queued.notify_all();
+  };
   m_thread = std::thread(&PlayerEvents::run, this);
+  m_sender = std::thread(&PlayerEvents::send, this);
 }
 
-void PlayerEvents::handed(std::uint32_t uid, bool fallback)
+std::int64_t PlayerEvents::now()
+{
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+void PlayerEvents::endPlay()
 {
   std::lock_guard<std::mutex> lock(m_mutex);
+  m_playing.stop(now());
+}
+
+void PlayerEvents::send()
+{
+  core::PlayingDelivery delivery(m_reportTransport);
+  std::unique_lock<std::mutex> lock(m_queueMutex);
+  while (!m_abort)
+  {
+    if (m_queue.empty())
+    {
+      if (m_closing)
+        break;
+      m_queued.wait(lock);
+      continue;
+    }
+    const core::PlayingReport report = std::move(m_queue.front());
+    m_queue.pop_front();
+    lock.unlock();
+    try
+    {
+      const int every = delivery.deliver(report);
+      std::lock_guard<std::mutex> state(m_mutex);
+      m_playing.interval(report.play, every);
+    }
+    catch (...)
+    {
+    }
+    lock.lock();
+  }
+  m_drained = true;
+  m_queued.notify_all();
+}
+
+void PlayerEvents::handed(std::uint32_t uid, bool fallback, const std::string& stream,
+                          const core::PlayingServer& server, std::int64_t tappedMs)
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  if (!stream.empty())
+    m_tuned = ++g_tunes;
+  m_playing.tune(uid, m_connected ? stream : "", server, tappedMs, now());
   m_watch.handed(fallback ? uid : 0);
   if (fallback)
     writeText(pendingPath(), std::to_string(uid));
@@ -201,6 +270,13 @@ void PlayerEvents::run()
   player_socket sock = kNoSocket;
   std::string buffer;
   bool warned = false;
+  std::int64_t asked = 0;
+  // Kodi can no longer be heard: the play, if any, is over for coax.
+  const auto lost = [this] {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_connected = false;
+    m_playing.stop(now());
+  };
   while (!m_stop)
   {
     if (sock == kNoSocket)
@@ -216,6 +292,23 @@ void PlayerEvents::run()
           std::this_thread::sleep_for(std::chrono::milliseconds(100));
         continue;
       }
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_connected = true;
+    }
+    if (now() - asked >= 1000)
+    {
+      asked = now();
+      bool playing = false;
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_tuned != g_tunes)
+          m_playing.stop(asked);
+        m_playing.tick(asked);
+        playing = m_playing.active();
+      }
+      if (playing)
+        for (const std::string& question : core::playing_questions())
+          ::send(sock, question.data(), static_cast<int>(question.size()), MSG_NOSIGNAL);
     }
     fd_set read;
     FD_ZERO(&read);
@@ -229,6 +322,7 @@ void PlayerEvents::run()
     {
       close_player_socket(sock);
       sock = kNoSocket;
+      lost();
       continue;
     }
     buffer.append(chunk, static_cast<size_t>(got));
@@ -240,6 +334,9 @@ void PlayerEvents::run()
         std::lock_guard<std::mutex> lock(m_mutex);
         const bool watching = !m_watch.idle();
         channel = m_watch.notification(message);
+        if (m_tuned != g_tunes)
+          m_playing.stop(now());
+        m_playing.kodi(message, channel != 0, now());
         handovers = m_watch.handovers();
         if (watching && m_watch.idle())
           ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: the DRM stream stopped%s", channel ? " by itself" : "");

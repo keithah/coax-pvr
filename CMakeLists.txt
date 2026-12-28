@@ -84,6 +84,7 @@ set(PVRCOAX_SOURCES src/kodi/addon.cpp
                     src/core/Mdns.cpp
                     src/core/Parse.cpp
                     src/core/Play.cpp
+                    src/core/Playing.cpp
                     src/core/Session.cpp
                     src/core/Translate.cpp)
 
@@ -97,6 +98,7 @@ set(PVRCOAX_HEADERS src/kodi/CInstanceCoax.h
                     src/core/Types.h
                     src/core/Parse.h
                     src/core/Play.h
+                    src/core/Playing.h
                     src/core/Report.h
                     src/core/Session.h
                     src/core/Translate.h)

@@ -13,9 +13,12 @@
 #include "Mdns.h"
 #include "Parse.h"
 #include "Play.h"
+#include "Playing.h"
 #include "Report.h"
 #include "Session.h"
 #include "Translate.h"
+
+#include <json.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -939,6 +942,8 @@ void test_drm_watch()
   const std::set<std::uint32_t> failed{both.uid};
   player.drmFailed = &failed;
   CHECK(!play(both, kBase, d.session, player).fallback);
+  CHECK_STR(drm.stream, "widevine");
+  CHECK_STR(play(both, kBase, d.session, player).stream, "hls");
   // The clear stream cannot be set up after all: the protected one again, but not watched, or it would loop.
   both.streams[0].kind = StreamKind::Unknown;
   const TranslatedStream again = play(both, kBase, d.session, player);
@@ -1006,6 +1011,221 @@ void test_report_calls()
 
 } // namespace
 
+// --- what plays, as reported to coax ---------------------------------------
+
+struct Reporter
+{
+  Playing playing;
+  std::vector<PlayingReport> sent;
+  int ids = 0;
+  Reporter()
+  {
+    playing.send = [this](const PlayingReport& r) { sent.push_back(r); };
+    playing.newId = [this] { return "play-000" + std::to_string(++ids); };
+  }
+  void tune(std::uint32_t uid, const std::string& stream, std::int64_t at)
+  {
+    playing.tune(uid, stream, {kBase, "Bearer t"}, at, at);
+  }
+  void event(const std::string& method, std::int64_t at, const std::string& type = "channel", bool end = false,
+             bool reopening = false)
+  {
+    playing.kodi("{\"jsonrpc\":\"2.0\",\"method\":\"Player." + method + "\",\"params\":{\"data\":{\"end\":" +
+                     (end ? "true" : "false") + ",\"item\":{\"id\":5,\"type\":\"" + type + "\"}}}}",
+                 reopening, at);
+  }
+  void buffering(bool caching, std::int64_t at, bool media = true)
+  {
+    playing.kodi(std::string("{\"id\":\"state\",\"result\":{\"Player.Caching\":") + (caching ? "true" : "false") +
+                     ",\"Player.HasMedia\":" + (media ? "true" : "false") + "}}",
+                 false, at);
+  }
+  // state and play number of every report since the last call
+  std::string states()
+  {
+    std::string out;
+    for (const PlayingReport& r : sent)
+    {
+      const auto body = nlohmann::json::parse(r.body);
+      out += body["cmcd"]["sta"].get<std::string>() + body["play"].get<std::string>().substr(8) + " ";
+    }
+    sent.clear();
+    return out;
+  }
+};
+
+void test_playing_sequence()
+{
+  Reporter r;
+  r.tune(7, "hls", 0);
+  r.event("OnStop", 100); // of what played before: not ours
+  r.event("OnPlay", 200);
+  r.buffering(true, 300); // starting is no stall
+  r.event("OnAVStart", 1000);
+  CHECK_STR(r.states(), "s1 p1 ");
+  r.playing.tick(30999);
+  CHECK(r.sent.empty());
+  r.playing.tick(31000);
+  CHECK_STR(r.states(), "p1 ");
+  r.event("OnPause", 32000);
+  r.playing.tick(62000); // paused too
+  r.event("OnResume", 63000);
+  CHECK_STR(r.states(), "a1 a1 p1 ");
+  r.event("OnSeek", 64000);
+  r.buffering(true, 65000); // the seek's own
+  CHECK(r.sent.empty());
+  r.buffering(false, 66000);
+  r.buffering(false, 69000); // past it
+  r.buffering(true, 70000);
+  r.buffering(false, 72000);
+  CHECK_STR(r.states(), "r1 p1 ");
+  r.event("OnStop", 73000);
+  const auto last = nlohmann::json::parse(r.sent.back().body);
+  CHECK(last["cmcd"]["bsa"] == 1 && last["cmcd"]["bsda"] == 2000);
+  CHECK_STR(r.states(), "q1 ");
+  r.playing.tick(200000);
+  CHECK(r.sent.empty() && !r.playing.active());
+}
+
+void test_playing_ends()
+{
+  Reporter r;
+  r.tune(7, "ts", 0);
+  r.event("OnPlay", 1);
+  r.event("OnAVStart", 2);
+  r.tune(8, "hls", 10); // channel change: the old play ends first
+  CHECK_STR(r.states(), "s1 p1 q1 s2 ");
+  r.event("OnStop", 11); // channel 7's
+  r.event("OnPlay", 12);
+  r.event("OnAVStart", 13);
+  r.event("OnPlay", 20, "movie");
+  CHECK_STR(r.states(), "p2 q2 ");
+  r.tune(7, "hls", 30);
+  r.event("OnPlay", 31);
+  r.event("OnStop", 32, "channel", true); // held: it could be the channel before
+  r.playing.tick(2032);
+  CHECK_STR(r.states(), "s3 e3 ");
+  r.tune(7, "hls", 40); // never starts
+  r.playing.tick(30040);
+  r.playing.tick(120040);
+  CHECK_STR(r.states(), "s4 s4 q4 ");
+  r.tune(7, "hls", 200000); // Kodi's stop goes missing
+  r.event("OnPlay", 200001);
+  for (int i = 0; i < 5; ++i)
+    r.buffering(false, 200002 + i, false);
+  CHECK_STR(r.states(), "s5 q5 ");
+  r.tune(9, "", 300000); // nothing to play
+  CHECK(r.sent.empty() && !r.playing.active());
+  r.tune(7, "hls", 400000);
+  r.event("OnPlay", 400001);
+  r.event("OnAVStart", 400002);
+  r.tune(9, "", 400003); // Kodi may stay on 7
+  CHECK_STR(r.states(), "s6 p6 ");
+  r.playing.tick(430002);
+  CHECK_STR(r.states(), "p6 ");
+}
+
+// The channel changed while the one before was starting: its start and stop arrive after the new tune.
+void test_playing_zap()
+{
+  for (const bool picture : {false, true})
+  {
+    Reporter r;
+    r.tune(7, "hls", 0);
+    r.tune(8, "hls", 100);
+    r.event("OnPlay", 200); // 7's
+    if (picture)
+      r.event("OnAVStart", 300);
+    r.event("OnStop", 400);
+    r.event("OnPlay", 500); // 8's
+    r.event("OnAVStart", 1500);
+    r.playing.tick(5000);
+    CHECK_STR(r.states(), picture ? "s1 q1 s2 p2 s2 p2 " : "s1 q1 s2 p2 ");
+    CHECK(r.playing.active());
+  }
+  Reporter r;
+  r.tune(7, "hls", 0);
+  r.event("OnPlay", 100);
+  r.event("OnStop", 200); // stopped by the viewer at once
+  r.tune(8, "hls", 300);
+  CHECK_STR(r.states(), "s1 q1 s2 ");
+}
+
+void test_playing_no_false_stall()
+{
+  Reporter r;
+  r.tune(7, "hls", 0);
+  r.event("OnPlay", 100);
+  r.event("OnAVStart", 1000);
+  r.buffering(true, 1100); // still filling at the start
+  r.buffering(false, 2000);
+  r.event("OnSeek", 20000);
+  for (std::int64_t at = 21000; at <= 30000; at += 1000)
+    r.buffering(true, at); // a long seek
+  r.buffering(false, 31000);
+  CHECK_STR(r.states(), "s1 p1 ");
+  r.buffering(true, 32000);
+  CHECK_STR(r.states(), "r1 ");
+}
+
+void test_playing_other_stream_and_body()
+{
+  Reporter r;
+  r.tune(7, "widevine", 1000);
+  r.event("OnPlay", 1100);
+  r.event("OnAVStart", 2500);
+  r.buffering(false, 3000);
+  r.buffering(true, 4000);
+  r.buffering(false, 4500);
+  r.event("OnStop", 5000, "channel", true, true); // it failed; the channel is opened again
+  r.tune(7, "hls", 6000);
+  r.event("OnPlay", 6100);
+  r.event("OnAVStart", 7000);
+  CHECK_STR(r.states(), "s1 p1 r1 p1 s1 p1 ");
+  r.playing.kodi(R"({"id":"video","result":{"currentvideostream":{"width":1920,"height":1080}}})", false, 8000);
+  r.playing.kodi(R"x({"id":"fps","result":{"Player.Process(videofps)":"59.940"}})x", false, 8000);
+  r.playing.tick(37000);
+  CHECK(r.sent.size() == 1);
+  if (r.sent.size() != 1)
+    return;
+  const auto body = nlohmann::json::parse(r.sent.at(0).body);
+  CHECK(body == nlohmann::json::parse(
+                    R"({"play":"play-0001","kind":"channel","id":"7","stream":"hls","elapsed":36.0,"width":1920,)"
+                    R"("height":1080,"fps":59.94,"cmcd":{"sta":"p","msd":1500,"bsa":1,"bsda":500}})"));
+}
+
+void test_playing_delivery()
+{
+  const PlayingReport report{{kBase, "Bearer t"}, "play-0001", "{\"play\":\"play-0001\"}"};
+  const std::string capabilities = "GET " + kBase + "/client/v1/capabilities";
+  FakeTransport t;
+  PlayingDelivery delivery(t);
+  t.answers[capabilities] = {200, "{\"report\":true}"}; // an older coax
+  CHECK(delivery.deliver(report) == 0);
+  CHECK(delivery.deliver(report) == 0);
+  CHECK(t.requests.size() == 1);
+
+  FakeTransport u;
+  PlayingDelivery other(u);
+  CHECK(other.deliver(report) == -1); // down: asked again with the next report
+  u.answers[capabilities] = {200, "{\"playing\":30}"};
+  u.answers["POST " + kBase + "/client/v1/playing"] = {500, ""};
+  CHECK(other.deliver(report) == 30);
+  CHECK(u.requests.size() == 3 && u.requests.back().body == report.body);
+  CHECK_STR(u.requests.back().headers.at("Authorization"), "Bearer t");
+  CHECK(other.deliver(report) == 30);
+  CHECK(u.requests.size() == 4); // no retry, no sign-in
+
+  Reporter r;
+  r.tune(7, "hls", 0);
+  r.playing.interval("play-0001", -1); // unknown: keeps trying
+  r.playing.tick(30000);
+  CHECK(r.sent.size() == 2);
+  r.playing.interval("play-0001", 0);
+  r.playing.tick(60000);
+  CHECK(r.sent.size() == 2);
+}
+
 int main()
 {
   test_drm_watch();
@@ -1025,6 +1245,12 @@ int main()
   test_mdns();
   test_report_log();
   test_report_calls();
+  test_playing_sequence();
+  test_playing_ends();
+  test_playing_zap();
+  test_playing_no_false_stall();
+  test_playing_other_stream_and_body();
+  test_playing_delivery();
 
   std::cout << "test_core: " << g_checks << " checks, " << g_failures
             << " failures\n";

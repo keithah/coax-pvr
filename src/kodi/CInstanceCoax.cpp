@@ -140,7 +140,8 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
       return ADDON_STATUS_OK;
     const bool server = m_typed["server_url"] != m_serverUrl;
     const bool lineup = m_typed["lineup_id"] != m_lineupId;
-    if (!server && !lineup && m_typed["username"] == m_username && m_typed["password"] == m_password)
+    const bool account = m_typed["username"] != m_username || m_typed["password"] != m_password;
+    if (!server && !lineup && !account)
       return ADDON_STATUS_OK;
     m_serverUrl = m_typed["server_url"];
     m_lineupId = m_typed["lineup_id"];
@@ -152,6 +153,8 @@ ADDON_STATUS CInstanceCoax::SetInstanceSetting(const std::string& settingName,
     m_autoLineup.clear();
     m_lineup404Logged = false;
     m_session.configure(m_serverUrl, m_username, m_password);
+    if (server || account) // a play on the old server or sign-in ends there
+      m_events.endPlay();
     if (server)
     {
       m_events.forget();
@@ -579,6 +582,7 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
 {
   try
   {
+    const std::int64_t tapped = PlayerEvents::now();
     std::lock_guard<std::mutex> lock(m_mutex);
     const unsigned int uid = channel.GetUniqueId();
     // An address found by mDNS changes with a DHCP lease, and a play that fails reports nothing back: ask it first.
@@ -609,7 +613,9 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
     const std::set<std::uint32_t> drmFailed = m_events.failed();
     player.drmFailed = &drmFailed;
     const core::TranslatedStream translated = core::play(*ch, m_channelsBase, m_session, player);
-    m_events.handed(uid, translated.fallback);
+    // The sign-in is read after play(), which may have signed in.
+    m_events.handed(uid, translated.fallback, translated.stream,
+                    {m_channelsBase, m_session.authorization(m_channelsBase)}, tapped);
     ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: play uid=%u '%s'%s", uid, ch->name.c_str(),
                 translated.fallback ? ", protected with a clear fallback" : "");
     for (const auto& note : translated.diagnostics)
