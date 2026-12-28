@@ -41,7 +41,8 @@ std::string new_play_id()
 const std::vector<std::string>& playing_questions()
 {
   static const std::vector<std::string> questions{
-      R"({"jsonrpc":"2.0","id":"state","method":"XBMC.GetInfoBooleans","params":{"booleans":["Player.Caching","Player.HasMedia"]}})",
+      R"({"jsonrpc":"2.0","id":"state","method":"XBMC.GetInfoBooleans","params":{"booleans":["Player.Caching","Player.HasMedia",)"
+      R"("Player.HasVideo","Player.HasAudio","Player.Paused","PVR.IsPlayingTV","PVR.IsPlayingRadio"]}})",
       R"({"jsonrpc":"2.0","id":"video","method":"Player.GetProperties","params":{"playerid":1,"properties":["currentvideostream"]}})",
       R"x({"jsonrpc":"2.0","id":"fps","method":"XBMC.GetInfoLabels","params":{"labels":["Player.Process(videofps)"]}})x"};
   return questions;
@@ -64,6 +65,7 @@ void Playing::tune(std::uint32_t uid, const std::string& stream, const PlayingSe
     Playing fresh;
     fresh.send = std::move(send);
     fresh.newId = std::move(newId);
+    fresh.m_listening = m_listening;
     *this = std::move(fresh);
     m_play = newId();
     m_uid = uid;
@@ -74,7 +76,26 @@ void Playing::tune(std::uint32_t uid, const std::string& stream, const PlayingSe
   m_waitingSince = nowMs;
   clearStream();
   m_held = false;
-  report("s", nowMs);
+  m_unsure = !m_listening;
+  if (!m_unsure)
+    report("s", nowMs);
+}
+
+void Playing::listening(bool on, std::int64_t nowMs)
+{
+  m_listening = on;
+  if (!active())
+    return;
+  if (!m_ending.empty())
+    return stop(nowMs);
+  m_waitingSince = nowMs;
+  m_gone = 0;
+  if (on)
+    return;
+  endStall(nowMs);
+  m_state = "s";
+  m_picture = false;
+  m_unsure = true;
 }
 
 void Playing::clearStream()
@@ -115,12 +136,28 @@ void Playing::kodi(const std::string& message, bool reopening, std::int64_t nowM
                            : json();
       m_fps = fps.is_number() ? fps.get<double>() : 0;
     }
-    else if (*id == "state" && m_opened)
+    else if (*id == "state" && (m_opened || m_unsure))
     {
+      const auto is = [&result](const char* key) {
+        const auto found = result.find(key);
+        return found != result.end() && *found == true;
+      };
+      const bool live = is("PVR.IsPlayingTV") || is("PVR.IsPlayingRadio");
       const auto media = result.find("Player.HasMedia");
-      m_gone = media != result.end() && *media == false ? m_gone + 1 : 0;
+      const bool replaced = m_unsure && !live; // it was on, and something else is now
+      // One Kodi has not opened yet has until kStartLimit.
+      m_gone = m_opened && (replaced || (media != result.end() && *media == false)) ? m_gone + 1 : 0;
       if (m_gone >= kGone)
         return end("q", nowMs);
+      if (m_unsure)
+      {
+        // shortcut: any live channel counts as ours; tell it from another PVR add-on's if that is ever seen.
+        if (!live || (!is("Player.HasVideo") && !is("Player.HasAudio")))
+          return;
+        m_opened = m_picture = true;
+        m_settled = false;
+        return report(is("Player.Paused") ? "a" : "p", nowMs);
+      }
       const auto caching = result.find("Player.Caching");
       if (!m_picture || caching == result.end() || !caching->is_boolean())
         return;
@@ -169,7 +206,11 @@ void Playing::kodi(const std::string& message, bool reopening, std::int64_t nowM
     else if (m_opened || !channel)
       end("q", nowMs);
     else
+    {
       m_opened = true;
+      if (m_unsure)
+        report("s", nowMs);
+    }
   }
   else if (!m_opened || !m_ending.empty())
     return; // the stop of what played before comes ahead of our OnPlay
@@ -226,7 +267,7 @@ void Playing::tick(std::int64_t nowMs)
   }
   else if (!m_picture && nowMs - m_waitingSince >= kStartLimit)
     end("q", nowMs);
-  else if (m_every > 0 && !m_held && nowMs - m_sent >= m_every * 1000LL)
+  else if (m_every > 0 && !m_held && !m_unsure && nowMs - m_sent >= m_every * 1000LL)
     report(m_state, nowMs);
 }
 
@@ -252,7 +293,8 @@ void Playing::end(const std::string& state, std::int64_t nowMs)
 {
   endStall(nowMs);
   const std::string last = state; // may be m_ending itself
-  report(last, nowMs);
+  if (m_reported)
+    report(last, nowMs);
   m_ending.clear();
   m_play.clear();
 }
@@ -263,6 +305,8 @@ void Playing::report(const std::string& state, std::int64_t nowMs)
   const std::int64_t stalled = m_stalled + (state == "r" ? nowMs - m_stallStart : 0);
   m_state = state;
   m_sent = nowMs;
+  m_reported = true;
+  m_unsure = false;
   json cmcd{{"sta", state}};
   if (m_msd >= 0)
     cmcd["msd"] = m_msd;

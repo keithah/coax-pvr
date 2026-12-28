@@ -1022,6 +1022,7 @@ struct Reporter
   {
     playing.send = [this](const PlayingReport& r) { sent.push_back(r); };
     playing.newId = [this] { return "play-000" + std::to_string(++ids); };
+    playing.listening(true, 0);
   }
   void tune(std::uint32_t uid, const std::string& stream, std::int64_t at)
   {
@@ -1194,6 +1195,123 @@ void test_playing_other_stream_and_body()
                     R"("height":1080,"fps":59.94,"cmcd":{"sta":"p","msd":1500,"bsa":1,"bsda":500}})"));
 }
 
+// Kodi's events start late or stop for a while: what plays is found out by asking.
+void test_playing_unheard()
+{
+  const auto live = [](Reporter& r, std::int64_t at, bool picture, bool paused = false) {
+    r.playing.kodi(std::string(R"({"id":"state","result":{"Player.Caching":false,"Player.HasMedia":true,)") +
+                       R"("Player.HasVideo":)" + (picture ? "true" : "false") + R"(,"Player.Paused":)" +
+                       (paused ? "true" : "false") + R"(,"PVR.IsPlayingTV":true}})",
+                   false, at);
+  };
+  {
+    Reporter r; // tuned before the first connection, and playing by then
+    r.playing.listening(false, 0);
+    r.tune(7, "hls", 0);
+    CHECK_STR(r.states(), "");
+    r.playing.listening(true, 300000);
+    r.playing.tick(300000); // the wait starts at the connection
+    r.buffering(false, 300100); // something plays, not a channel
+    CHECK_STR(r.states(), "");
+    live(r, 300500, false); // opened, no picture yet
+    CHECK_STR(r.states(), "");
+    live(r, 301000, true);
+    CHECK(r.sent.size() == 1 && r.sent.at(0).tapped == 0);
+    CHECK(!nlohmann::json::parse(r.sent.at(0).body)["cmcd"].contains("msd")); // its start was not seen
+    r.playing.tick(331000);
+    r.event("OnStop", 340000);
+    CHECK_STR(r.states(), "p1 p1 q1 ");
+  }
+  {
+    Reporter r; // connected while Kodi was still opening it: from there on as usual
+    r.playing.listening(false, 0);
+    r.tune(7, "hls", 0);
+    r.playing.listening(true, 500);
+    r.event("OnPlay", 600);
+    r.event("OnAVStart", 1500);
+    CHECK_STR(r.states(), "s1 p1 ");
+  }
+  {
+    Reporter r; // over before the connection: coax never hears of it
+    r.playing.listening(false, 0);
+    r.tune(7, "hls", 0);
+    r.playing.listening(true, 20000);
+    for (int i = 0; i < 9; ++i)
+      r.buffering(false, 21000 + i, false);
+    r.playing.tick(140000);
+    CHECK(r.sent.empty() && !r.playing.active());
+    r.playing.listening(false, 30000);
+    r.tune(7, "hls", 30000);
+    r.playing.listening(true, 31000);
+    r.event("OnPlay", 32000, "movie");
+    CHECK(r.sent.empty() && !r.playing.active());
+  }
+  {
+    Reporter r; // Kodi takes long to open it
+    r.playing.listening(false, 0);
+    r.tune(7, "hls", 0);
+    r.playing.listening(true, 500);
+    for (int i = 1; i < 10; ++i)
+      r.buffering(false, 500 + i * 1000, false);
+    r.event("OnPlay", 10000);
+    r.event("OnAVStart", 11000);
+    CHECK_STR(r.states(), "s1 p1 ");
+  }
+  for (const bool still : {true, false})
+  {
+    Reporter r; // lost while it played: the same play goes on, or ends
+    r.tune(7, "hls", 0);
+    r.event("OnPlay", 100);
+    r.event("OnAVStart", 1000);
+    r.playing.listening(false, 20000);
+    r.playing.listening(true, 24000);
+    r.playing.tick(60000);
+    CHECK_STR(r.states(), "s1 p1 ");
+    if (still)
+    {
+      live(r, 61000, true, true);
+      r.event("OnResume", 62000);
+      CHECK_STR(r.states(), "a1 p1 ");
+      continue;
+    }
+    for (int i = 0; i < 5; ++i)
+      r.buffering(false, 61000 + i, false);
+    CHECK_STR(r.states(), "q1 ");
+  }
+  {
+    Reporter r; // lost while it buffered; a movie plays when Kodi is heard again
+    r.tune(7, "hls", 0);
+    r.event("OnPlay", 100);
+    r.event("OnAVStart", 1000);
+    r.buffering(false, 2000);
+    r.buffering(true, 3000);
+    r.playing.listening(false, 5000);
+    r.playing.listening(true, 9000);
+    CHECK_STR(r.states(), "s1 p1 r1 ");
+    for (int i = 0; i < 5; ++i)
+      r.buffering(false, 10000 + i);
+    CHECK(r.sent.size() == 1 && nlohmann::json::parse(r.sent.at(0).body)["cmcd"]["bsda"] == 2000);
+    CHECK_STR(r.states(), "q1 ");
+  }
+  {
+    Reporter r; // lost right after its stop
+    r.tune(7, "hls", 0);
+    r.event("OnPlay", 100);
+    r.event("OnStop", 200, "channel", true);
+    r.playing.listening(false, 300);
+    CHECK_STR(r.states(), "s1 e1 ");
+  }
+  {
+    Reporter r; // a radio channel
+    r.playing.listening(false, 0);
+    r.tune(7, "hls", 0);
+    r.playing.listening(true, 1000);
+    r.playing.kodi(R"({"id":"state","result":{"Player.HasMedia":true,"Player.HasAudio":true,"PVR.IsPlayingRadio":true}})",
+                   false, 2000);
+    CHECK_STR(r.states(), "p1 ");
+  }
+}
+
 void test_playing_delivery()
 {
   const PlayingReport report{{kBase, "Bearer t"}, "play-0001", 1000, "{\"play\":\"play-0001\"}"};
@@ -1253,6 +1371,7 @@ int main()
   test_playing_zap();
   test_playing_no_false_stall();
   test_playing_other_stream_and_body();
+  test_playing_unheard();
   test_playing_delivery();
 
   std::cout << "test_core: " << g_checks << " checks, " << g_failures

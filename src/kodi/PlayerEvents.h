@@ -42,7 +42,6 @@ private:
   core::DrmWatch m_watch;
   std::mutex m_mutex; // m_watch, m_playing and the files
   core::Playing m_playing;
-  bool m_connected = false; // to Kodi: without it the end of a play would never be seen
   std::uint64_t m_tuned = 0; // our last hand-over among every instance's
   std::atomic<bool> m_stop{false};
   std::thread m_thread;
