@@ -15,6 +15,7 @@ joined with `&`, sorted by name.
 | Widevine `dash` whose source manifest is protected and names no key (keys change inside the stream) | skipped, `rotating_keys_unsupported` | skipped, `rotating_keys_unsupported` |
 | the clear `hls` stream after that skip | as `hls` but without `inputstream` or `isrealtimestream` (Kodi's own player) | same |
 | Widevine, `hls` or `dash` | as `hls` (`application/dash+xml` for DASH), `streamurl` the source's manifest, `inputstream.adaptive.license_type=com.widevine.alpha`, `inputstream.adaptive.license_key=<license_url>\|Authorization=Bearer%20TOKEN&Content-Type=application%2Foctet-stream\|R{SSM}\|R` | as Omega, but one `inputstream.adaptive.drm` JSON with `server_url` and `req_headers` |
+| Widevine through coax's WARP endpoint (`manifest_url` ends `warp/manifest`) | as Widevine, `streamurl` coax's own address with its `t=`, so playlists, MPD and segments come from coax; the license address and headers are the direct entry's; `TOKEN` in no other property | same |
 | FairPlay, `hls` | skipped: `fairplay_unsupported` | skipped too; with `Player.fairplay` on (nothing before Kodi 23): `streamurl`, `mimetype`, `isrealtimestream` and one `avplayer.drm` JSON (`server_url`, `server_certificate`, `req_headers`, `content_id`) |
 
 A stream is skipped, and the next one tried, with one of these notes:
@@ -27,6 +28,11 @@ A stream is skipped, and the next one tried, with one of these notes:
 | `manifest_http_status:N`, `certificate_http_status:N` | coax could not reach the source |
 | `rotating_keys_unsupported` | the source changes keys inside the stream; inputstream.adaptive cannot follow |
 | `value_too_long:<property>` | Omega cuts a property at 1023 characters |
+
+Two Widevine entries of a channel are tried in coax's order (the WARP one is first for a viewer abroad). The second is
+tried when the first is skipped here, and also when Kodi got the first and it failed to play: the next play of the
+channel then goes to the other Widevine entry, and to the clear stream once each has failed. With no clear stream the
+entries are handed out again, coax's first one first. After a crash of Kodi the clear stream comes first at once.
 
 Without a Widevine CDM where inputstream.adaptive looks for it, Widevine streams are tried last.
 

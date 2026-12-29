@@ -607,14 +607,14 @@ PVR_ERROR CInstanceCoax::GetChannelStreamProperties(
 
     // Only what fails here moves on to the next stream. What fails inside Kodi, m_events sees.
     core::Player player = playerOfThisKodi();
-    const std::set<std::uint32_t> drmFailed = m_events.failed();
+    const core::DrmFailed drmFailed = m_events.failed();
     player.drmFailed = &drmFailed;
     const core::TranslatedStream translated = core::play(*ch, m_channelsBase, m_session, player);
     // The sign-in is read after play(), which may have signed in.
-    m_events.handed(uid, translated.fallback, translated.stream,
+    m_events.handed(uid, translated.fallback, translated.stream, translated.entry,
                     {m_channelsBase, m_session.authorization(m_channelsBase)}, tapped);
     ::kodi::Log(ADDON_LOG_INFO, "pvr.coax: play uid=%u '%s'%s", uid, ch->name.c_str(),
-                translated.fallback ? ", protected with a clear fallback" : "");
+                translated.fallback ? ", protected with a fallback" : "");
     for (const auto& note : translated.diagnostics)
       ::kodi::Log(ADDON_LOG_WARNING, "pvr.coax: play uid=%u: skipped a stream: %s", uid, note.c_str());
 

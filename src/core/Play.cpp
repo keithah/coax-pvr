@@ -32,8 +32,9 @@ std::string prepare_clear(StreamDesc& s, std::uint32_t uid, const std::string& b
   return "";
 }
 
+// read: set when a DASH manifest was read, so its keys were judged.
 std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& session,
-                              const Player& player)
+                              const Player& player, bool* read = nullptr)
 {
   const bool fairplay = s.drm.type == "fairplay";
   if (!fairplay && s.drm.type != "widevine")
@@ -61,6 +62,8 @@ std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& s
   if (!fairplay && s.kind == StreamKind::Dash)
   {
     const HttpResponse mpd = session.get_source(s.url);
+    if (read)
+      *read = mpd.status == 200;
     if (mpd.status == 200 && mpd.body.find("ContentProtection") != std::string::npos &&
         mpd.body.find("default_KID") == std::string::npos &&
         mpd.body.find("pssh>") == std::string::npos)
@@ -108,18 +111,22 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
 {
   std::vector<StreamDesc> streams = channel.streams; // coax's order: best first
   const auto widevine = [](const StreamDesc& s) { return s.drm.type == "widevine"; };
-  const auto clear = [](const StreamDesc& s) { return !s.encrypted; };
-  // Widevine streams go ahead of clear ones; protected streams keep coax's order among themselves. A channel whose
-  // protected stream did not play (player.drmFailed) gets its clear one first. Without the library, Widevine goes last.
-  const bool failed = player.drmFailed && player.drmFailed->count(channel.uid);
-  if (failed)
-    std::stable_partition(streams.begin(), streams.end(), clear);
-  else if (player.widevine)
+  // Widevine streams go ahead of clear ones; protected streams keep coax's order among themselves. Without the
+  // library, Widevine goes last. A protected stream that did not play (player.drmFailed) goes after all the others:
+  // the channel's next protected one is tried (coax's WARP twin), and the clear one once each has failed.
+  const std::set<std::string>* gone = nullptr;
+  if (player.drmFailed && player.drmFailed->count(channel.uid))
+    gone = &player.drmFailed->at(channel.uid);
+  const auto failed = [gone](const StreamDesc& s) {
+    return gone && s.encrypted && (gone->count("") || gone->count(s.drm.manifestUrl));
+  };
+  if (player.widevine)
     std::stable_partition(streams.begin(), std::find_if(streams.rbegin(), streams.rend(), widevine).base(),
                           [](const StreamDesc& s) { return s.encrypted; });
   else
     std::stable_partition(streams.begin(), streams.end(),
                           [&widevine](const StreamDesc& s) { return !widevine(s); });
+  std::stable_partition(streams.begin(), streams.end(), [&failed](const StreamDesc& s) { return !failed(s); });
   std::vector<std::string> passed;
   bool rotating = false;
   bool tried = false; // a Widevine DASH stream, the only kind judged for changing keys
@@ -135,10 +142,12 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       if (!s.encrypted && s.kind == StreamKind::Hls)
       {
         // Clear came first (it failed before, or no Widevine library): ask the protected one why it would be skipped.
-        if (!tried)
-          for (StreamDesc other : streams) // a copy: preparing changes it
-            if (!rotating && other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
-              rotating = prepare_encrypted(other, base, session, player) == "rotating_keys_unsupported";
+        // Only until one manifest is read: twins have the same keys, and each manifest request starts a play on
+        // coax. One that cannot be read (the source refuses the viewer's place) leaves it to the next.
+        bool read = tried;
+        for (StreamDesc other : streams) // a copy: preparing changes it
+          if (!read && other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
+            rotating = prepare_encrypted(other, base, session, player, &read) == "rotating_keys_unsupported";
         if (rotating)
         {
           out.properties.erase("inputstream");
@@ -149,8 +158,12 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       {
         out.diagnostics = passed;
         out.stream = s.encrypted ? s.drm.type : s.kind == StreamKind::Ts ? "ts" : "hls";
+        out.entry = s.encrypted ? s.drm.manifestUrl : std::string();
         // Not once it has failed: a clear stream that cannot be set up would have the two reopening for ever.
-        out.fallback = !failed && s.encrypted && std::any_of(streams.begin(), streams.end(), clear);
+        out.fallback = s.encrypted && !failed(s) &&
+                       std::any_of(streams.begin(), streams.end(), [&](const StreamDesc& o) {
+                         return !o.encrypted || (&o != &s && !failed(o) && (widevine(o) || player.fairplay));
+                       });
         return out;
       }
       why = out.diagnostics.front();

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Makes a channel playable: the first of its streams this Kodi can play, with
-// what each play needs fetched (a media token, or the source's manifest). coax's
-// order, except that Widevine streams go ahead of clear ones (last without the library).
+// what each play needs fetched (a media token, or the manifest: the source's, or
+// coax's own copy of it for a WARP entry). coax's order, except that Widevine
+// streams go ahead of clear ones (last without the library).
 
 #pragma once
 
@@ -22,7 +23,7 @@ struct Player
   Target target = Target::Omega;
   bool fairplay = false; // AVPlayer: no Kodi before 23 has it
   bool widevine = true;  // false: none was found, so Widevine is tried last, else before clear streams
-  const std::set<std::uint32_t>* drmFailed = nullptr; // channels whose protected stream did not play
+  const DrmFailed* drmFailed = nullptr; // the protected streams that did not play: they are tried last
 };
 
 std::string base64_encode(const std::string& bytes);

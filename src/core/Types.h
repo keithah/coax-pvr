@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -29,7 +30,7 @@ struct DrmDesc
 {
   std::string type;           // "widevine" or "fairplay"
   std::string keySystem;      // "com.widevine.alpha" or "com.apple.fps"
-  std::string manifestUrl;    // answers a redirect to the source's own manifest
+  std::string manifestUrl;    // answers a redirect to the manifest: the source's, or coax's own (warp/manifest)
   std::string licenseUrl;     // takes the player's raw key request
   std::string certificateUrl; // FairPlay only
   std::string serverCert;     // FairPlay only: base64, or empty (then certificateUrl has it)
@@ -40,7 +41,7 @@ struct DrmDesc
 struct StreamDesc
 {
   StreamKind kind = StreamKind::Unknown;
-  std::string url; // for an encrypted stream: the source's manifest, filled in at each play
+  std::string url; // for an encrypted stream: the manifest, filled in at each play
   bool isRealtime = false;
   bool encrypted = false;
   DrmDesc drm;
@@ -56,6 +57,9 @@ struct ChannelDesc
   std::vector<std::string> groups;
   std::vector<StreamDesc> streams; // best first; empty: the channel cannot be played
 };
+
+// Per channel, the protected streams that did not play inside Kodi, by manifest_url; "" is every one of them.
+using DrmFailed = std::map<std::uint32_t, std::set<std::string>>;
 
 struct EpgDesc
 {

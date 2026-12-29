@@ -50,7 +50,8 @@ public:
   void configure(const std::string& base, const std::string& user, const std::string& password);
 
   HttpResponse get(const std::string& url, const Headers& headers) override;
-  // A request to a source's own server: no token, and its 401 is not coax asking for a sign-in.
+  // A request for a manifest, to a source's own server or to coax's copy of it (a WARP entry, authorized by the t=
+  // in its address): no token, and its 401 is not coax asking for a sign-in.
   // Follows a few redirects, which the transport does not.
   HttpResponse get_source(const std::string& url)
   {

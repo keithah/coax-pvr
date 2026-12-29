@@ -39,10 +39,11 @@ std::vector<std::string> split_json(std::string& buffer)
   return out;
 }
 
-void DrmWatch::handed(std::uint32_t uid)
+void DrmWatch::handed(std::uint32_t uid, const std::string& entry)
 {
   ++m_handovers;
   m_pending = uid;
+  m_entry = entry;
   m_started = false;
 }
 
@@ -64,7 +65,7 @@ int DrmWatch::notification(const std::string& json)
   const std::size_t id = item == std::string::npos ? item : json.find("\"id\":", item);
   if (!has("\"end\":true") || id == std::string::npos)
     return 0;
-  failed.insert(uid);
+  failed[uid].insert(m_entry);
   return std::atoi(json.c_str() + id + 5);
 }
 

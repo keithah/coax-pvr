@@ -138,7 +138,8 @@ keep coax's order among themselves. It plays the clear stream instead:
   goes to Kodi's own player, because it stalls in inputstream.adaptive. With no clear stream the channel does not
   play.
 - **After a failed start**, when Kodi gets the stream and it does not play, a refused license for example. The add-on
-  opens the channel again, and uses the clear stream for that channel until Kodi restarts.
+  opens the channel again on its other protected stream when coax lists two (the second reads the source through
+  coax, for a viewer in a place the source refuses), then on the clear stream. That lasts until Kodi restarts.
 - **After a crash**, when Kodi stopped while playing a protected stream (this includes a forced quit or a power cut).
   It cannot prevent the crash. From the next start that channel uses its clear stream, for 30 days.
 

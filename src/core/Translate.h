@@ -33,8 +33,9 @@ struct TranslatedStream
 {
   std::map<std::string, std::string> properties;
   std::vector<std::string> diagnostics;
-  bool fallback = false; // protected, and the channel has a clear stream to fall back to
+  bool fallback = false; // protected, and the channel has another stream to fall back to
   std::string stream{};  // what plays: fairplay, widevine, hls or ts
+  std::string entry{};   // a protected stream's manifest_url: which one of the channel's it is
 };
 
 // Any diagnostic means: this stream does not play here.

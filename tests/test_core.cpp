@@ -112,7 +112,8 @@ struct Request
 };
 
 // Answers by "METHOD url"; anything else is 404. guard: only a request with
-// "Bearer <guard>" is answered, others get a 401 (away from home).
+// "Bearer <guard>" is answered, others get a 401 (away from home). An address with
+// coax's media token (?t=) and the source's own need no Bearer.
 struct FakeTransport : ITransport
 {
   std::map<std::string, HttpResponse> answers;
@@ -127,7 +128,8 @@ struct FakeTransport : ITransport
       throw std::runtime_error("boom");
     const auto it = answers.find(r.method + " " + r.url);
     const bool login = r.url.find("/client/v1/login") != std::string::npos;
-    if (!guard.empty() && !login)
+    const bool open = r.url.find("?t=" + kMedia) != std::string::npos || r.url.rfind("https://cdn.example/", 0) == 0;
+    if (!guard.empty() && !login && !open)
     {
       const auto auth = r.headers.find("Authorization");
       if (auth == r.headers.end() || auth->second != "Bearer " + guard)
@@ -719,7 +721,7 @@ void test_play_widevine()
   CHECK_STR(prop_or(play(copy, kBase, d.session, kOmega), "isrealtimestream"), "true");
   t.answers[manifest] = {302, "", kSource};
   // Clear first, because it crashed or failed before or there is no CDM: the manifest is still read.
-  const std::set<std::uint32_t> before{copy.uid};
+  const DrmFailed before{{copy.uid, {""}}};
   Player again = kOmega;
   again.drmFailed = &before;
   Player bare = kOmega;
@@ -786,6 +788,147 @@ void test_play_widevine()
   CHECK(has_note(play(foreign, kBase, d.session, kOmega).diagnostics, "drm_incomplete"));
   foreign.streams[0].drm.type = "playready";
   CHECK(has_note(play(foreign, kBase, d.session, kOmega).diagnostics, "unknown_drm_type"));
+}
+
+void test_play_widevine_warp()
+{
+  // coax lists a Widevine stream twice when it has a WARP endpoint: the twin's manifest address ends
+  // warp/manifest and answers coax's own address with a t=, the license is the direct one's.
+  const std::string direct = "GET " + kBase + "/client/v1/drm/3/widevine/manifest";
+  const std::string warp = "GET " + kBase + "/client/v1/drm/3/widevine/warp/manifest";
+  const std::string license = kBase + "/client/v1/drm/3/widevine/license";
+  const std::string own = kBase + "/client/v1/drm/3/widevine/warp/index.m3u8?t=" + kMedia;
+  ChannelDesc abroad = fixture_channel("channel-widevine.json");
+  abroad.streams.push_back(abroad.streams[0]);
+  abroad.streams[0].drm.manifestUrl = kBase + "/client/v1/drm/3/widevine/warp/manifest";
+  ChannelDesc home = abroad;
+  std::swap(home.streams[0], home.streams[1]);
+  FakeTransport t;
+  t.guard = kToken;
+  allow_login(t);
+  t.answers[direct] = {302, "", kSource};
+  t.answers[warp] = {302, "", own};
+  Desk d(t);
+  d.session.configure(kBase, "Sam", "secret");
+
+  // coax's order is kept: the WARP one first for a viewer abroad, the direct one first otherwise.
+  CHECK_STR(prop_or(play(home, kBase, d.session, kOmega), "streamurl"), kSource);
+  CHECK(t.count("/warp/") == 0);
+  const int asked = t.count("widevine/manifest");
+  const TranslatedStream omega = play(abroad, kBase, d.session, kOmega);
+  CHECK_STR(prop_or(omega, "streamurl"), own);
+  CHECK(t.count("widevine/manifest") == asked); // the direct one is not asked for
+  // The same license address and headers as the direct entry, and the lasting token nowhere else.
+  CHECK_STR(prop_or(omega, "inputstream.adaptive.license_key"),
+            prop_or(play(home, kBase, d.session, kOmega), "inputstream.adaptive.license_key"));
+  CHECK_STR(prop_or(omega, "inputstream.adaptive.license_key"),
+            license + "|Authorization=Bearer%20" + kToken +
+                "&Content-Type=application%2Foctet-stream|R{SSM}|R");
+  for (const Player& p : {kOmega, kPiers})
+  {
+    const TranslatedStream out = play(abroad, kBase, d.session, p);
+    CHECK(out.properties.size() == 6 - (p.target == Target::Piers)); // no header property for the manifest
+    for (const auto& kv : out.properties)
+      CHECK(kv.first.find("license") != std::string::npos || kv.first.find("drm") != std::string::npos ||
+            kv.second.find(kToken) == std::string::npos);
+  }
+  // A WARP manifest coax refuses leaves the direct one, and the other way round.
+  t.answers[warp] = {424, "{}"};
+  const TranslatedStream fell = play(abroad, kBase, d.session, kOmega);
+  CHECK_STR(prop_or(fell, "streamurl"), kSource);
+  CHECK(has_note(fell.diagnostics, "manifest_http_status:424"));
+  t.answers[warp] = {302, "", own};
+  t.answers[direct] = {424, "{}"};
+  CHECK_STR(prop_or(play(home, kBase, d.session, kOmega), "streamurl"), own);
+
+  // A stream that Kodi got and that did not play: the twin next, watched, and the clear one after both.
+  t.answers[direct] = {302, "", kSource};
+  ChannelDesc clear = home;
+  clear.streams.insert(clear.streams.begin(), fixture_channel("channel-hls.json").streams[0]);
+  t.answers["GET " + kBase + "/client/v1/channels/3/media-token"] = {200, fixture("media-token.json")};
+  for (const ChannelDesc& ch : {home, clear})
+  {
+    const bool has_clear = ch.streams.size() == 3;
+    DrmFailed failed;
+    Player after = kOmega;
+    after.drmFailed = &failed;
+    const TranslatedStream first = play(ch, kBase, d.session, after);
+    CHECK_STR(prop_or(first, "streamurl"), kSource);
+    CHECK(first.fallback && first.entry == ch.streams[has_clear].drm.manifestUrl);
+    failed[ch.uid].insert(first.entry);
+    const TranslatedStream twin = play(ch, kBase, d.session, after);
+    CHECK_STR(prop_or(twin, "streamurl"), own);
+    CHECK(twin.fallback == has_clear && twin.entry == kBase + "/client/v1/drm/3/widevine/warp/manifest");
+    failed[ch.uid].insert(twin.entry);
+    const TranslatedStream last = play(ch, kBase, d.session, after);
+    CHECK(!last.fallback); // nothing is left to move on to
+    CHECK_STR(last.stream, has_clear ? "hls" : "widevine");
+    if (!has_clear)
+      CHECK_STR(prop_or(last, "streamurl"), kSource); // coax's first again
+    // Another channel's failures, and a crash (every protected stream at once).
+    failed = {{ch.uid + 1, {""}}};
+    CHECK_STR(prop_or(play(ch, kBase, d.session, after), "streamurl"), kSource);
+    failed = {{ch.uid, {""}}};
+    CHECK_STR(play(ch, kBase, d.session, after).stream, has_clear ? "hls" : "widevine");
+  }
+
+  // DASH: the MPD read for changing keys is coax's own, asked with its t= and no Authorization.
+  const std::string mpd = kBase + "/client/v1/drm/3/widevine/warp/manifest.mpd?t=" + kMedia;
+  abroad.streams[0].kind = abroad.streams[1].kind = StreamKind::Dash;
+  t.answers[warp] = {302, "", mpd};
+  t.requests.clear();
+  const TranslatedStream dash = play(abroad, kBase, d.session, kPiers);
+  CHECK_STR(prop_or(dash, "streamurl"), mpd);
+  CHECK_STR(prop_or(dash, "mimetype"), "application/dash+xml");
+  CHECK(t.requests.size() == 2 && t.requests.back().url == mpd && !t.requests.back().has_token());
+
+  // A clear play asks protected manifests about changing keys until one is read, not its twin's too: each request
+  // starts a play on coax.
+  t.answers["GET " + mpd] = {200, "<MPD/>"};
+  ChannelDesc both = abroad;
+  both.streams.push_back(fixture_channel("channel-hls.json").streams[0]);
+  const DrmFailed crashed{{both.uid, {""}}};
+  Player after = kPiers;
+  after.drmFailed = &crashed;
+  t.requests.clear();
+  CHECK_STR(play(both, kBase, d.session, after).stream, "hls");
+  CHECK(t.count("/warp/manifest") == 2 && t.count("widevine/manifest") == 0); // the entry and its MPD
+  // The first cannot be read (a source that refuses the viewer's place): the twin is asked, and its answer decides.
+  for (const HttpResponse& refused : {HttpResponse{403, ""}, HttpResponse{0, ""}})
+  {
+    t.answers["GET " + mpd] = refused;
+    for (const char* body : {"<MPD/>", "<MPD><ContentProtection/></MPD>"})
+    {
+      t.answers["GET " + kSource] = {200, body};
+      t.requests.clear();
+      const TranslatedStream judged = play(both, kBase, d.session, after);
+      CHECK(t.count("/warp/manifest") == 2 && t.count("widevine/manifest") == 1 && t.count(kSource) == 1);
+      CHECK(judged.properties.count("inputstream") == (std::string(body) == "<MPD/>"));
+    }
+  }
+  t.answers.erase("GET " + kSource);
+  t.answers[warp] = {424, "{}"}; // coax cannot give the first one's manifest at all
+  t.requests.clear();
+  play(both, kBase, d.session, after);
+  CHECK(t.count("widevine/manifest") == 1);
+  t.answers[warp] = {302, "", mpd};
+
+  // coax's own MPD is the source's with its ContentProtection: keys that change skip the WARP entry like a direct
+  // one, and both twins down to the clear stream, which then goes to Kodi's own player.
+  const std::string unkeyed = "<MPD><ContentProtection schemeIdUri=\"urn:mpeg:dash:mp4protection:2011\"/></MPD>";
+  t.answers["GET " + mpd] = {200, unkeyed};
+  const TranslatedStream other = play(abroad, kBase, d.session, kPiers);
+  CHECK_STR(prop_or(other, "streamurl"), kSource);
+  CHECK(other.diagnostics == std::vector<std::string>{"rotating_keys_unsupported"});
+  t.answers["GET " + kSource] = {200, unkeyed};
+  CHECK(play(abroad, kBase, d.session, kPiers).properties.empty());
+  for (const Player& p : {kPiers, after})
+  {
+    const TranslatedStream down = play(both, kBase, d.session, p);
+    CHECK_STR(down.stream, "hls");
+    CHECK(down.properties.count("inputstream") == 0 && down.properties.count("isrealtimestream") == 0);
+    CHECK(p.drmFailed || down.diagnostics == std::vector<std::string>(2, "rotating_keys_unsupported"));
+  }
 }
 
 void test_play_fairplay()
@@ -922,6 +1065,9 @@ void test_drm_watch()
   watch.handed(3);
   watch.notification(opened);
   CHECK(watch.notification(stop("true")) == 7 && watch.failed.count(3) == 1);
+  watch.handed(3, "twin"); // each failure is kept by its stream
+  watch.notification(opened);
+  CHECK(watch.notification(stop("true")) == 7 && watch.failed[3] == (std::set<std::string>{"", "twin"}));
   watch.handed(0);
   watch.notification(opened);
   CHECK(watch.notification(stop("true")) == 0);
@@ -942,7 +1088,7 @@ void test_drm_watch()
   Player player = kOmega;
   const TranslatedStream drm = play(both, kBase, d.session, player);
   CHECK(drm.fallback && drm.properties.count("inputstream.adaptive.license_type") == 1);
-  const std::set<std::uint32_t> failed{both.uid};
+  const DrmFailed failed{{both.uid, {drm.entry}}};
   player.drmFailed = &failed;
   CHECK(!play(both, kBase, d.session, player).fallback);
   CHECK_STR(drm.stream, "widevine");
@@ -1376,6 +1522,7 @@ int main()
   test_session_servers();
   test_play_clear();
   test_play_widevine();
+  test_play_widevine_warp();
   test_play_fairplay();
   test_mdns();
   test_report_log();
