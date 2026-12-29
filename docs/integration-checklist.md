@@ -13,7 +13,7 @@ repo). The records below are from builds that used the removed `/pvr/v1`.
    inputstream.adaptive.
 5. **DRM:** a Widevine channel plays straight from its source, with manifest
    and license through coax, on Omega and Piers, at home without an account and away with one; the license
-   request has a `Content-Length`. FairPlay on Piers/Apple.
+   request has a `Content-Length`. A channel that also has a FairPlay stream plays on a Mac.
    **Sign-in:** away from home and with *Require sign-in at home* on;
    one device in coax's list after several Kodi restarts; *Revoke*
    leads to one new sign-in; a changed URL signs the old one out.

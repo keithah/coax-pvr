@@ -15,7 +15,7 @@ joined with `&`, sorted by name.
 | Widevine `dash` whose source manifest is protected and names no key (keys change inside the stream) | skipped, `rotating_keys_unsupported` | skipped, `rotating_keys_unsupported` |
 | the clear `hls` stream after that skip | as `hls` but without `inputstream` or `isrealtimestream` (Kodi's own player) | same |
 | Widevine, `hls` or `dash` | as `hls` (`application/dash+xml` for DASH), `streamurl` the source's manifest, `inputstream.adaptive.license_type=com.widevine.alpha`, `inputstream.adaptive.license_key=<license_url>\|Authorization=Bearer%20TOKEN&Content-Type=application%2Foctet-stream\|R{SSM}\|R` | as Omega, but one `inputstream.adaptive.drm` JSON with `server_url` and `req_headers` |
-| FairPlay, `hls` | skipped: `fairplay_unsupported` | on Apple devices: `streamurl`, `mimetype`, `isrealtimestream` and one `avplayer.drm` JSON (`server_url`, `server_certificate`, `req_headers`, `content_id`); elsewhere skipped |
+| FairPlay, `hls` | skipped: `fairplay_unsupported` | skipped too; with `Player.fairplay` on (nothing before Kodi 23): `streamurl`, `mimetype`, `isrealtimestream` and one `avplayer.drm` JSON (`server_url`, `server_certificate`, `req_headers`, `content_id`) |
 
 A stream is skipped, and the next one tried, with one of these notes:
 

@@ -36,10 +36,7 @@ namespace
 core::Player playerOfThisKodi()
 {
   core::Player player;
-  player.target = kCoaxTarget;
-#if defined(__APPLE__)
-  player.fairplay = kCoaxTarget == core::Target::Piers;
-#endif
+  player.target = kCoaxTarget; // fairplay stays off: neither Kodi 21 nor 22 plays it
 #if defined(__APPLE__) && TARGET_OS_IPHONE
   player.widevine = false;
 #elif !defined(__ANDROID__) // Android has its own

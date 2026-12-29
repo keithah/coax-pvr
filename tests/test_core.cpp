@@ -768,6 +768,9 @@ void test_play_widevine()
     ChannelDesc apple = usual;
     apple.streams.insert(apple.streams.begin() + at, fairplay);
     CHECK_STR(prop_or(play(apple, kBase, d.session, kPiersApple), "streamurl"), "https://cdn.example/fair.m3u8");
+    // Kodi 22 as it is, on a Mac too: FairPlay is passed over for Widevine, or for the clear stream without the library.
+    CHECK(play(apple, kBase, d.session, kPiers).properties.count("inputstream.adaptive.drm") == 1);
+    CHECK_STR(play(apple, kBase, d.session, Player{Target::Piers, false, false}).stream, "ts");
   }
 
   // No CDM found: Widevine last, not never.

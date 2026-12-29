@@ -20,7 +20,7 @@ namespace coax::core
 struct Player
 {
   Target target = Target::Omega;
-  bool fairplay = false; // AVPlayer: Piers on an Apple device
+  bool fairplay = false; // AVPlayer: no Kodi before 23 has it
   bool widevine = true;  // false: none was found, so Widevine is tried last, else before clear streams
   const std::set<std::uint32_t>* drmFailed = nullptr; // channels whose protected stream did not play
 };
