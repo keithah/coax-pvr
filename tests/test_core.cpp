@@ -112,7 +112,8 @@ struct Request
 };
 
 // Answers by "METHOD url"; anything else is 404. guard: only a request with
-// "Bearer <guard>" is answered, others get a 401 (away from home).
+// "Bearer <guard>" is answered, others get a 401 (away from home). An address with
+// coax's media token (?t=) and the source's own need no Bearer.
 struct FakeTransport : ITransport
 {
   std::map<std::string, HttpResponse> answers;
@@ -127,7 +128,8 @@ struct FakeTransport : ITransport
       throw std::runtime_error("boom");
     const auto it = answers.find(r.method + " " + r.url);
     const bool login = r.url.find("/client/v1/login") != std::string::npos;
-    if (!guard.empty() && !login)
+    const bool open = r.url.find("?t=" + kMedia) != std::string::npos || r.url.rfind("https://cdn.example/", 0) == 0;
+    if (!guard.empty() && !login && !open)
     {
       const auto auth = r.headers.find("Authorization");
       if (auth == r.headers.end() || auth->second != "Bearer " + guard)
@@ -890,6 +892,23 @@ void test_play_widevine_warp()
   t.requests.clear();
   CHECK_STR(play(both, kBase, d.session, after).stream, "hls");
   CHECK(t.count("/warp/manifest") == 2 && t.count("widevine/manifest") == 0); // the entry and its MPD
+
+  // coax's own MPD is the source's with its ContentProtection: keys that change skip the WARP entry like a direct
+  // one, and both twins down to the clear stream, which then goes to Kodi's own player.
+  const std::string unkeyed = "<MPD><ContentProtection schemeIdUri=\"urn:mpeg:dash:mp4protection:2011\"/></MPD>";
+  t.answers["GET " + mpd] = {200, unkeyed};
+  const TranslatedStream other = play(abroad, kBase, d.session, kPiers);
+  CHECK_STR(prop_or(other, "streamurl"), kSource);
+  CHECK(other.diagnostics == std::vector<std::string>{"rotating_keys_unsupported"});
+  t.answers["GET " + kSource] = {200, unkeyed};
+  CHECK(play(abroad, kBase, d.session, kPiers).properties.empty());
+  for (const Player& p : {kPiers, after})
+  {
+    const TranslatedStream down = play(both, kBase, d.session, p);
+    CHECK_STR(down.stream, "hls");
+    CHECK(down.properties.count("inputstream") == 0 && down.properties.count("isrealtimestream") == 0);
+    CHECK(p.drmFailed || down.diagnostics == std::vector<std::string>(2, "rotating_keys_unsupported"));
+  }
 }
 
 void test_play_fairplay()
