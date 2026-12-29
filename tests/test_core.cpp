@@ -882,8 +882,9 @@ void test_play_widevine_warp()
   CHECK_STR(prop_or(dash, "mimetype"), "application/dash+xml");
   CHECK(t.requests.size() == 2 && t.requests.back().url == mpd && !t.requests.back().has_token());
 
-  // A clear play asks one protected manifest about changing keys, not its twin's too: each request starts a play on
-  // coax.
+  // A clear play asks protected manifests about changing keys until one is read, not its twin's too: each request
+  // starts a play on coax.
+  t.answers["GET " + mpd] = {200, "<MPD/>"};
   ChannelDesc both = abroad;
   both.streams.push_back(fixture_channel("channel-hls.json").streams[0]);
   const DrmFailed crashed{{both.uid, {""}}};
@@ -892,6 +893,25 @@ void test_play_widevine_warp()
   t.requests.clear();
   CHECK_STR(play(both, kBase, d.session, after).stream, "hls");
   CHECK(t.count("/warp/manifest") == 2 && t.count("widevine/manifest") == 0); // the entry and its MPD
+  // The first cannot be read (a source that refuses the viewer's place): the twin is asked, and its answer decides.
+  for (const HttpResponse& refused : {HttpResponse{403, ""}, HttpResponse{0, ""}})
+  {
+    t.answers["GET " + mpd] = refused;
+    for (const char* body : {"<MPD/>", "<MPD><ContentProtection/></MPD>"})
+    {
+      t.answers["GET " + kSource] = {200, body};
+      t.requests.clear();
+      const TranslatedStream judged = play(both, kBase, d.session, after);
+      CHECK(t.count("/warp/manifest") == 2 && t.count("widevine/manifest") == 1 && t.count(kSource) == 1);
+      CHECK(judged.properties.count("inputstream") == (std::string(body) == "<MPD/>"));
+    }
+  }
+  t.answers.erase("GET " + kSource);
+  t.answers[warp] = {424, "{}"}; // coax cannot give the first one's manifest at all
+  t.requests.clear();
+  play(both, kBase, d.session, after);
+  CHECK(t.count("widevine/manifest") == 1);
+  t.answers[warp] = {302, "", mpd};
 
   // coax's own MPD is the source's with its ContentProtection: keys that change skip the WARP entry like a direct
   // one, and both twins down to the clear stream, which then goes to Kodi's own player.

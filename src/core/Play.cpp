@@ -32,8 +32,9 @@ std::string prepare_clear(StreamDesc& s, std::uint32_t uid, const std::string& b
   return "";
 }
 
+// read: set when a DASH manifest was read, so its keys were judged.
 std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& session,
-                              const Player& player)
+                              const Player& player, bool* read = nullptr)
 {
   const bool fairplay = s.drm.type == "fairplay";
   if (!fairplay && s.drm.type != "widevine")
@@ -61,6 +62,8 @@ std::string prepare_encrypted(StreamDesc& s, const std::string& base, Session& s
   if (!fairplay && s.kind == StreamKind::Dash)
   {
     const HttpResponse mpd = session.get_source(s.url);
+    if (read)
+      *read = mpd.status == 200;
     if (mpd.status == 200 && mpd.body.find("ContentProtection") != std::string::npos &&
         mpd.body.find("default_KID") == std::string::npos &&
         mpd.body.find("pssh>") == std::string::npos)
@@ -139,14 +142,12 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       if (!s.encrypted && s.kind == StreamKind::Hls)
       {
         // Clear came first (it failed before, or no Widevine library): ask the protected one why it would be skipped.
-        // Only the first: twins have the same keys, and each manifest request starts a play on coax.
-        if (!tried)
-          for (StreamDesc other : streams) // a copy: preparing changes it
-            if (other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
-            {
-              rotating = prepare_encrypted(other, base, session, player) == "rotating_keys_unsupported";
-              break;
-            }
+        // Only until one manifest is read: twins have the same keys, and each manifest request starts a play on
+        // coax. One that cannot be read (the source refuses the viewer's place) leaves it to the next.
+        bool read = tried;
+        for (StreamDesc other : streams) // a copy: preparing changes it
+          if (!read && other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
+            rotating = prepare_encrypted(other, base, session, player, &read) == "rotating_keys_unsupported";
         if (rotating)
         {
           out.properties.erase("inputstream");
