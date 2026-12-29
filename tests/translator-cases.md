@@ -30,8 +30,9 @@ A stream is skipped, and the next one tried, with one of these notes:
 | `value_too_long:<property>` | Omega cuts a property at 1023 characters |
 
 Two Widevine entries of a channel are tried in coax's order (the WARP one is first for a viewer abroad). The second is
-tried only when the first is skipped here: once Kodi has a stream that then fails to play, the next play goes to the
-clear stream, not to the other Widevine entry.
+tried when the first is skipped here, and also when Kodi got the first and it failed to play: the next play of the
+channel then goes to the other Widevine entry, and to the clear stream once each has failed. With no clear stream the
+entries are handed out again, coax's first one first. After a crash of Kodi the clear stream comes first at once.
 
 Without a Widevine CDM where inputstream.adaptive looks for it, Widevine streams are tried last.
 

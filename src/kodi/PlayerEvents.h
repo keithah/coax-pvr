@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Listens to Kodi's JSON-RPC player events (core/DrmWatch.h) and opens a channel again, on its clear stream, when
+// Listens to Kodi's JSON-RPC player events (core/DrmWatch.h) and opens a channel again, on its next stream, when
 // its protected one did not play. From the same events, and by asking Kodi about its player, it reports to coax what
 // plays (core/Playing.h); the reports go out on a thread of their own.
 
@@ -28,11 +28,12 @@ public:
 
   void start();
   // Every stream handed to Kodi. stream is "" when none could be; tappedMs is now() when Kodi asked for it.
-  void handed(std::uint32_t uid, bool fallback, const std::string& stream, const core::PlayingServer& server,
-              std::int64_t tappedMs);
+  // entry: which protected stream of the channel (TranslatedStream::entry).
+  void handed(std::uint32_t uid, bool fallback, const std::string& stream, const std::string& entry,
+              const core::PlayingServer& server, std::int64_t tappedMs);
   void endPlay(); // the server or the account changed
   static std::int64_t now(); // ms, never goes back
-  std::set<std::uint32_t> failed();
+  core::DrmFailed failed();
   void forget(); // another server: the same uid is another channel
 
 private:

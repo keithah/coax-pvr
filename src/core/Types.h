@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,9 @@ struct ChannelDesc
   std::vector<std::string> groups;
   std::vector<StreamDesc> streams; // best first; empty: the channel cannot be played
 };
+
+// Per channel, the protected streams that did not play inside Kodi, by manifest_url; "" is every one of them.
+using DrmFailed = std::map<std::uint32_t, std::set<std::string>>;
 
 struct EpgDesc
 {

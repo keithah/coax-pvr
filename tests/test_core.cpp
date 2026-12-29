@@ -719,7 +719,7 @@ void test_play_widevine()
   CHECK_STR(prop_or(play(copy, kBase, d.session, kOmega), "isrealtimestream"), "true");
   t.answers[manifest] = {302, "", kSource};
   // Clear first, because it crashed or failed before or there is no CDM: the manifest is still read.
-  const std::set<std::uint32_t> before{copy.uid};
+  const DrmFailed before{{copy.uid, {""}}};
   Player again = kOmega;
   again.drmFailed = &before;
   Player bare = kOmega;
@@ -838,6 +838,37 @@ void test_play_widevine_warp()
   t.answers[warp] = {302, "", own};
   t.answers[direct] = {424, "{}"};
   CHECK_STR(prop_or(play(home, kBase, d.session, kOmega), "streamurl"), own);
+
+  // A stream that Kodi got and that did not play: the twin next, watched, and the clear one after both.
+  t.answers[direct] = {302, "", kSource};
+  ChannelDesc clear = home;
+  clear.streams.insert(clear.streams.begin(), fixture_channel("channel-hls.json").streams[0]);
+  t.answers["GET " + kBase + "/client/v1/channels/3/media-token"] = {200, fixture("media-token.json")};
+  for (const ChannelDesc& ch : {home, clear})
+  {
+    const bool has_clear = ch.streams.size() == 3;
+    DrmFailed failed;
+    Player after = kOmega;
+    after.drmFailed = &failed;
+    const TranslatedStream first = play(ch, kBase, d.session, after);
+    CHECK_STR(prop_or(first, "streamurl"), kSource);
+    CHECK(first.fallback && first.entry == ch.streams[has_clear].drm.manifestUrl);
+    failed[ch.uid].insert(first.entry);
+    const TranslatedStream twin = play(ch, kBase, d.session, after);
+    CHECK_STR(prop_or(twin, "streamurl"), own);
+    CHECK(twin.fallback == has_clear && twin.entry == kBase + "/client/v1/drm/3/widevine/warp/manifest");
+    failed[ch.uid].insert(twin.entry);
+    const TranslatedStream last = play(ch, kBase, d.session, after);
+    CHECK(!last.fallback); // nothing is left to move on to
+    CHECK_STR(last.stream, has_clear ? "hls" : "widevine");
+    if (!has_clear)
+      CHECK_STR(prop_or(last, "streamurl"), kSource); // coax's first again
+    // Another channel's failures, and a crash (every protected stream at once).
+    failed = {{ch.uid + 1, {""}}};
+    CHECK_STR(prop_or(play(ch, kBase, d.session, after), "streamurl"), kSource);
+    failed = {{ch.uid, {""}}};
+    CHECK_STR(play(ch, kBase, d.session, after).stream, has_clear ? "hls" : "widevine");
+  }
 
   // DASH: the MPD read for changing keys is coax's own, asked with its t= and no Authorization.
   const std::string mpd = kBase + "/client/v1/drm/3/widevine/warp/manifest.mpd?t=" + kMedia;
@@ -984,6 +1015,9 @@ void test_drm_watch()
   watch.handed(3);
   watch.notification(opened);
   CHECK(watch.notification(stop("true")) == 7 && watch.failed.count(3) == 1);
+  watch.handed(3, "twin"); // each failure is kept by its stream
+  watch.notification(opened);
+  CHECK(watch.notification(stop("true")) == 7 && watch.failed[3] == (std::set<std::string>{"", "twin"}));
   watch.handed(0);
   watch.notification(opened);
   CHECK(watch.notification(stop("true")) == 0);
@@ -1004,7 +1038,7 @@ void test_drm_watch()
   Player player = kOmega;
   const TranslatedStream drm = play(both, kBase, d.session, player);
   CHECK(drm.fallback && drm.properties.count("inputstream.adaptive.license_type") == 1);
-  const std::set<std::uint32_t> failed{both.uid};
+  const DrmFailed failed{{both.uid, {drm.entry}}};
   player.drmFailed = &failed;
   CHECK(!play(both, kBase, d.session, player).fallback);
   CHECK_STR(drm.stream, "widevine");

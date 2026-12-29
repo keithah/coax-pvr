@@ -175,7 +175,7 @@ void PlayerEvents::start()
   std::string text;
   for (const auto& [channel, when] : crashed)
   {
-    m_watch.failed.insert(channel);
+    m_watch.failed[channel].insert(""); // a crash: none of its protected streams again
     text += std::to_string(channel) + " " + std::to_string(static_cast<long long>(when)) + "\n";
   }
   if (!text.empty())
@@ -236,21 +236,21 @@ void PlayerEvents::send()
   m_queued.notify_all();
 }
 
-void PlayerEvents::handed(std::uint32_t uid, bool fallback, const std::string& stream,
+void PlayerEvents::handed(std::uint32_t uid, bool fallback, const std::string& stream, const std::string& entry,
                           const core::PlayingServer& server, std::int64_t tappedMs)
 {
   std::lock_guard<std::mutex> lock(m_mutex);
   if (!stream.empty())
     m_tuned = ++g_tunes;
   m_playing.tune(uid, stream, server, tappedMs, now());
-  m_watch.handed(fallback ? uid : 0);
+  m_watch.handed(fallback ? uid : 0, entry);
   if (fallback)
     writeText(pendingPath(), std::to_string(uid));
   else
     removeFile(pendingPath());
 }
 
-std::set<std::uint32_t> PlayerEvents::failed()
+core::DrmFailed PlayerEvents::failed()
 {
   std::lock_guard<std::mutex> lock(m_mutex);
   return m_watch.failed;
