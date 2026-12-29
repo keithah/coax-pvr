@@ -39,7 +39,7 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.3"
+  version="0.0.4"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
@@ -57,10 +57,10 @@
   </requires>
   <extension
     point="kodi.pvrclient"
-    library_linux="pvr.coax.so.0.0.3"/>
+    library_linux="pvr.coax.so.0.0.4"/>
   <extension point="xbmc.addon.metadata">
     <platform>linux-x86_64</platform>
-      <path>releases/Omega-linux-x86_64/pvr.coax+Omega-linux-x86_64-0.0.3.zip</path>
+      <path>releases/Omega-linux-x86_64/pvr.coax+Omega-linux-x86_64-0.0.4.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -83,7 +83,7 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.3"
+  version="0.0.4"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
@@ -101,10 +101,10 @@
   </requires>
   <extension
     point="kodi.pvrclient"
-    library_linux="pvr.coax.so.0.0.3"/>
+    library_linux="pvr.coax.so.0.0.4"/>
   <extension point="xbmc.addon.metadata">
     <platform>linux-aarch64</platform>
-      <path>releases/Omega-linux-aarch64/pvr.coax+Omega-linux-aarch64-0.0.3.zip</path>
+      <path>releases/Omega-linux-aarch64/pvr.coax+Omega-linux-aarch64-0.0.4.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -127,7 +127,7 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.3"
+  version="0.0.4"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
@@ -145,10 +145,10 @@
   </requires>
   <extension
     point="kodi.pvrclient"
-    library_osx="pvr.coax.0.0.3.dylib"/>
+    library_osx="pvr.coax.0.0.4.dylib"/>
   <extension point="xbmc.addon.metadata">
     <platform>osx-arm64</platform>
-      <path>releases/Omega-osx-arm64/pvr.coax+Omega-osx-arm64-0.0.3.zip</path>
+      <path>releases/Omega-osx-arm64/pvr.coax+Omega-osx-arm64-0.0.4.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -171,7 +171,7 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.3"
+  version="0.0.4"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
@@ -189,10 +189,10 @@
   </requires>
   <extension
     point="kodi.pvrclient"
-    library_osx="pvr.coax.0.0.3.dylib"/>
+    library_osx="pvr.coax.0.0.4.dylib"/>
   <extension point="xbmc.addon.metadata">
     <platform>osx-x86_64</platform>
-      <path>releases/Omega-osx-x86_64/pvr.coax+Omega-osx-x86_64-0.0.3.zip</path>
+      <path>releases/Omega-osx-x86_64/pvr.coax+Omega-osx-x86_64-0.0.4.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -215,7 +215,7 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.3"
+  version="0.0.4"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
@@ -236,7 +236,7 @@
     library_windows="pvr.coax.dll"/>
   <extension point="xbmc.addon.metadata">
     <platform>windows-x86_64</platform>
-      <path>releases/Omega-windows-x86_64/pvr.coax+Omega-windows-x86_64-0.0.3.zip</path>
+      <path>releases/Omega-windows-x86_64/pvr.coax+Omega-windows-x86_64-0.0.4.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -259,7 +259,7 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.3"
+  version="0.0.4"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
@@ -280,7 +280,7 @@
     library_android="libpvr.coax.so"/>
   <extension point="xbmc.addon.metadata">
     <platform>android-aarch64</platform>
-      <path>releases/Omega-android-aarch64/pvr.coax+Omega-android-aarch64-0.0.3.zip</path>
+      <path>releases/Omega-android-aarch64/pvr.coax+Omega-android-aarch64-0.0.4.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>
@@ -303,7 +303,7 @@
 -->
 <addon
   id="pvr.coax"
-  version="0.0.3"
+  version="0.0.4"
   name="Coax PVR Client"
   provider-name="keithah">
   <requires>
@@ -324,7 +324,7 @@
     library_android="libpvr.coax.so"/>
   <extension point="xbmc.addon.metadata">
     <platform>android-armv7</platform>
-      <path>releases/Omega-android-armv7/pvr.coax+Omega-android-armv7-0.0.3.zip</path>
+      <path>releases/Omega-android-armv7/pvr.coax+Omega-android-armv7-0.0.4.zip</path>
     <license>GPL-2.0-or-later</license>
     <source>https://github.com/keithah/coax-pvr</source>
     <assets>

@@ -141,3 +141,13 @@ repo). The records below are from builds that used the removed `/pvr/v1`.
   stop, and quitting Kodi. No false buffering was counted.
 - Not tested: DRM channels, *Report a problem*, pausing (Kodi refused it on this channel), sign-in, and installing on
   Linux, Windows, Android or an Intel Mac.
+
+## Verification record — 2026-12-28 (0.0.4, macOS ARM64, Kodi 21.3 and 22.0 RC2)
+
+- The published zips (build run 52426469567) in each Kodi with an empty profile, against a live coax with protected
+  channels. A Widevine HLS channel played in both, with pause and resume, and coax's Status followed it.
+- Kodi 22 skipped FairPlay and took Widevine. A channel whose license was refused went on with its clear copy by itself.
+- Kodi 21 plays that second channel from its clear copy only (its protected address is over 1023 characters). That failed
+  once in three plays: Kodi found no picture data at the start, closed the channel and did not try again. Cause not
+  found; what 0.0.4 changes does not touch Kodi 21.
+- Not tested: sound (Kodi was muted), DASH, *Report a problem*, sign-in, and Linux, Windows, Android or an Intel Mac.
