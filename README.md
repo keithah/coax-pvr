@@ -125,7 +125,7 @@ file paths and audio device names are taken out, and coax cleans it again. That 
 Send it before you restart Kodi: a restart starts a new log. There is no screenshot.
 ## DRM channels
 
-Some channels are encrypted by their source (Widevine on most platforms, FairPlay on Apple devices). Kodi plays them
+Some channels are encrypted by their source, and the add-on plays the Widevine ones. Kodi plays them
 straight from the source, and coax passes on the address and the keys, so it works away from home too. These plays do
 not go through coax's own streaming: failover and stream limits do not apply, and coax's Status page shows them as
 *direct (DRM)*. The add-on tries a channel's Widevine stream before its clear one; protected streams
@@ -147,7 +147,7 @@ To see a failed start the add-on listens to Kodi's control connection on this de
 
 - **Widevine** needs the Widevine library that inputstream.adaptive uses. If it is not installed, the add-on tries an
   unencrypted stream first.
-- **FairPlay** needs Kodi Piers on an Apple device, in a build with FairPlay support.
+- **FairPlay** does not play in Kodi 21 or 22. The add-on passes such a stream over for the channel's next one.
 
 ## Troubleshooting
 

@@ -8,7 +8,7 @@
 //  * Widevine: Omega license_type + license_key
 //    "<url>|<headers>|R{SSM}|R"; Piers one JSON property,
 //    inputstream.adaptive.drm.
-//  * FairPlay (Piers on Apple devices): one JSON property, avplayer.drm.
+//  * FairPlay (off: no Kodi before 23 plays it): one JSON property, avplayer.drm.
 //  * Omega cuts a property value at 1023 characters (char[1024]): the
 //    diagnostic `value_too_long:<property>` says such a stream cannot play.
 
