@@ -879,6 +879,17 @@ void test_play_widevine_warp()
   CHECK_STR(prop_or(dash, "streamurl"), mpd);
   CHECK_STR(prop_or(dash, "mimetype"), "application/dash+xml");
   CHECK(t.requests.size() == 2 && t.requests.back().url == mpd && !t.requests.back().has_token());
+
+  // A clear play asks one protected manifest about changing keys, not its twin's too: each request starts a play on
+  // coax.
+  ChannelDesc both = abroad;
+  both.streams.push_back(fixture_channel("channel-hls.json").streams[0]);
+  const DrmFailed crashed{{both.uid, {""}}};
+  Player after = kPiers;
+  after.drmFailed = &crashed;
+  t.requests.clear();
+  CHECK_STR(play(both, kBase, d.session, after).stream, "hls");
+  CHECK(t.count("/warp/manifest") == 2 && t.count("widevine/manifest") == 0); // the entry and its MPD
 }
 
 void test_play_fairplay()

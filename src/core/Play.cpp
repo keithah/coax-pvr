@@ -139,10 +139,14 @@ TranslatedStream play(const ChannelDesc& channel, const std::string& base, Sessi
       if (!s.encrypted && s.kind == StreamKind::Hls)
       {
         // Clear came first (it failed before, or no Widevine library): ask the protected one why it would be skipped.
+        // Only the first: twins have the same keys, and each manifest request starts a play on coax.
         if (!tried)
           for (StreamDesc other : streams) // a copy: preparing changes it
-            if (!rotating && other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
+            if (other.encrypted && other.drm.type == "widevine" && other.kind == StreamKind::Dash)
+            {
               rotating = prepare_encrypted(other, base, session, player) == "rotating_keys_unsupported";
+              break;
+            }
         if (rotating)
         {
           out.properties.erase("inputstream");
