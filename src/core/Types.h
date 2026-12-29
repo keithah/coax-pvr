@@ -29,7 +29,7 @@ struct DrmDesc
 {
   std::string type;           // "widevine" or "fairplay"
   std::string keySystem;      // "com.widevine.alpha" or "com.apple.fps"
-  std::string manifestUrl;    // answers a redirect to the source's own manifest
+  std::string manifestUrl;    // answers a redirect to the manifest: the source's, or coax's own (warp/manifest)
   std::string licenseUrl;     // takes the player's raw key request
   std::string certificateUrl; // FairPlay only
   std::string serverCert;     // FairPlay only: base64, or empty (then certificateUrl has it)
@@ -40,7 +40,7 @@ struct DrmDesc
 struct StreamDesc
 {
   StreamKind kind = StreamKind::Unknown;
-  std::string url; // for an encrypted stream: the source's manifest, filled in at each play
+  std::string url; // for an encrypted stream: the manifest, filled in at each play
   bool isRealtime = false;
   bool encrypted = false;
   DrmDesc drm;
